@@ -97,6 +97,13 @@ Real runs need `{"dry_run": false, "max_workers": 2}` and the prerequisites abov
 `fixture: "demo"` runs entirely on synthetic in-code data for testing; it never
 touches GitHub or sandboxes.
 
+To retry a failed run that left an issue in flight, explicitly name that issue.
+Retry preserves the track, blocker, and dependency checks and requires one worker:
+
+```json
+{"dry_run": false, "max_workers": 1, "retry_issue": 123}
+```
+
 ## Safety properties
 
 - Dry-run default; fixture runs are fully synthetic.

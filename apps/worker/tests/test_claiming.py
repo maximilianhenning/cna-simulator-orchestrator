@@ -1,6 +1,6 @@
 import pytest
 
-from worker.cna.claiming import claim_tasks
+from worker.cna.claiming import claim_tasks, retry_task
 from worker.cna.models import Task
 
 
@@ -49,3 +49,35 @@ def test_priority_order_and_cap() -> None:
     claimed, deferred = claim_tasks(tasks, set(), 2)
     assert [task.number for task in claimed] == [2, 3]
     assert [(d.number, d.reason) for d in deferred] == [(1, "over concurrency cap")]
+
+
+def test_retry_allows_an_in_flight_task() -> None:
+    task = make_task(3, labels=["track/data", "status/in-flight"])
+    assert retry_task([task], set(), 3) == task
+
+
+def test_retry_rejects_a_task_that_is_not_in_flight() -> None:
+    with pytest.raises(ValueError, match="not in flight"):
+        retry_task([make_task(1)], set(), 1)
+
+
+def test_retry_preserves_track_blocker_and_dependency_checks() -> None:
+    blocked = make_task(
+        2,
+        labels=["track/data", "status/in-flight", "status/blocked"],
+    )
+    with pytest.raises(ValueError, match="blocked or needs human"):
+        retry_task([blocked], set(), 2)
+
+    dependency = make_task(
+        3,
+        labels=["track/data", "status/in-flight"],
+        dependencies=[1],
+    )
+    with pytest.raises(ValueError, match="open dependencies"):
+        retry_task([dependency], set(), 3)
+    assert retry_task([dependency], {1}, 3) == dependency
+
+    untracked = make_task(4, labels=["status/in-flight"])
+    with pytest.raises(ValueError, match="exactly one track"):
+        retry_task([untracked], set(), 4)

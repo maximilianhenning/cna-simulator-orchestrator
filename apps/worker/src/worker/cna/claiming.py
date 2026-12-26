@@ -37,3 +37,24 @@ def claim_tasks(
         for task in claimed[max_workers:]
     )
     return selected, deferred
+
+
+def retry_task(tasks: list[Task], closed_issue_numbers: set[int], number: int) -> Task:
+    task = next((candidate for candidate in tasks if candidate.number == number), None)
+    if task is None:
+        raise ValueError(f"issue #{number} is not on the board")
+    if "status/in-flight" not in task.labels:
+        raise ValueError(f"issue #{number} is not in flight")
+    tracks = [label for label in task.labels if label.startswith("track/")]
+    if len(tracks) != 1:
+        raise ValueError(f"issue #{number} must have exactly one track")
+    if {"status/blocked", "needs-human"}.intersection(task.labels):
+        raise ValueError(f"issue #{number} is blocked or needs human")
+    open_dependencies = [
+        dependency
+        for dependency in task.dependencies
+        if dependency not in closed_issue_numbers
+    ]
+    if open_dependencies:
+        raise ValueError(f"issue #{number} has open dependencies: {open_dependencies}")
+    return task

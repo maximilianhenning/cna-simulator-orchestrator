@@ -72,3 +72,30 @@ async def test_empty_board_claims_nothing(temporal_env) -> None:
 
     assert result["claimed"] == []
     assert result["results"] == []
+
+
+@pytest.mark.asyncio
+async def test_retry_issue_selects_only_the_named_in_flight_task(temporal_env) -> None:
+    async with create_test_worker(
+        temporal_env,
+        workflows=[CnaOrchestratorWorkflow],
+        activities=ACTIVITIES,
+    ):
+        handle = await temporal_env.client.start_workflow(
+            "cna-orchestrator",
+            {
+                "fixture": "demo",
+                "dry_run": True,
+                "max_workers": 1,
+                "retry_issue": 903,
+            },
+            id="test-cna-orchestrator-retry",
+            task_queue="test-task-queue",
+            execution_timeout=WORKFLOW_EXECUTION_TIMEOUT,
+        )
+        result = await asyncio.wait_for(handle.result(), timeout=15)
+
+    assert result["claimed"] == [903]
+    assert {entry["number"] for entry in result["deferred"]} == {901, 902}
+    assert result["results"] == []
+    assert result["merges"] == []

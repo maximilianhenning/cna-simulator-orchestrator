@@ -1,5 +1,7 @@
 import base64
 import shlex
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from mistralai import agents
@@ -12,14 +14,10 @@ class WorkerRunner(Protocol):
     async def run(self, task: Task, prompt: str) -> WorkerChanges: ...
 
 
-class _ChangesHolder:
-    changes: WorkerChanges | None = None
-
-
 class _SeedHook(agents.SandboxHook):
-    def __init__(self, tarball_b64: str, holder: _ChangesHolder) -> None:
+    def __init__(self, tarball_b64: str, output_path: str) -> None:
         self.tarball_b64 = tarball_b64
-        self.holder = holder
+        self.output_path = output_path
 
     async def on_create(self, ctx: agents.SandboxCallbackContext) -> None:
         payload = shlex.quote(self.tarball_b64)
@@ -48,7 +46,8 @@ class _SeedHook(agents.SandboxHook):
                 continue
             content = await ctx.sandbox.read_file(f"repo/{path}")
             files[path] = content.decode()
-        self.holder.changes = WorkerChanges(files=files, deleted=deleted)
+        changes = WorkerChanges(files=files, deleted=deleted)
+        Path(self.output_path).write_text(changes.model_dump_json(), encoding="utf-8")
 
 
 class SandboxAgentRunner:
@@ -58,25 +57,26 @@ class SandboxAgentRunner:
 
     async def run(self, task: Task, prompt: str) -> WorkerChanges:
         tarball = await self.github.fetch_tarball("main")
-        holder = _ChangesHolder()
-        agent = agents.Agent(
-            model=self.model,
-            name="cna-worker",
-            instructions=prompt,
-            environment=agents.MistralSandbox(
-                hooks=[
-                    _SeedHook(base64.b64encode(tarball).decode(), holder),
-                    agents.pattern.sandbox_hook.GitIdentity(
-                        name="cna-orchestrator",
-                        email="cna-orchestrator@users.noreply.github.com",
-                    ),
-                ],
-                network=agents.Network.all(),
-            ),
-        )
-        result = await agent.run(f"Work on task #{task.number}: {task.title}\n\n{task.body}")
-        if not isinstance(result, agents.Completed):
-            raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
-        if holder.changes is None:
-            raise RuntimeError("worker session ended without producing changes")
-        return holder.changes
+        with TemporaryDirectory(prefix="cna-worker-") as directory:
+            output_path = Path(directory) / "changes.json"
+            agent = agents.Agent(
+                model=self.model,
+                name="cna-worker",
+                instructions=prompt,
+                environment=agents.MistralSandbox(
+                    hooks=[
+                        _SeedHook(base64.b64encode(tarball).decode(), str(output_path)),
+                        agents.pattern.sandbox_hook.GitIdentity(
+                            name="cna-orchestrator",
+                            email="cna-orchestrator@users.noreply.github.com",
+                        ),
+                    ],
+                    network=agents.Network.all(),
+                ),
+            )
+            result = await agent.run(f"Work on task #{task.number}: {task.title}\n\n{task.body}")
+            if not isinstance(result, agents.Completed):
+                raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
+            if not output_path.exists():
+                raise RuntimeError("worker session ended without producing changes")
+            return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))

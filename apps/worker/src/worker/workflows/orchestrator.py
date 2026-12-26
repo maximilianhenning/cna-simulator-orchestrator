@@ -6,9 +6,10 @@ import mistralai.workflows as workflows
 from mistralai.workflows import workflow
 
 from worker.cna.board import demo_snapshot
-from worker.cna.claiming import claim_tasks
+from worker.cna.claiming import claim_tasks, retry_task
 from worker.cna.models import (
     BoardSnapshot,
+    DeferredTask,
     MergeOutcome,
     OrchestratorInput,
     OrchestratorOutput,
@@ -132,6 +133,21 @@ class CnaOrchestratorWorkflow:
         claimed, deferred = claim_tasks(
             snapshot.tasks, snapshot.closed_issue_numbers, input.max_workers
         )
+        if input.retry_issue is not None:
+            if input.max_workers != 1:
+                raise ValueError("retry_issue requires max_workers=1")
+            retry = retry_task(
+                snapshot.tasks, snapshot.closed_issue_numbers, input.retry_issue
+            )
+            deferred.extend(
+                DeferredTask(number=task.number, reason="not selected for retry")
+                for task in claimed
+                if task.number != retry.number
+            )
+            claimed = [retry]
+            deferred = [
+                entry for entry in deferred if entry.number != input.retry_issue
+            ]
         output = OrchestratorOutput(
             claimed=[task.number for task in claimed], deferred=deferred
         )

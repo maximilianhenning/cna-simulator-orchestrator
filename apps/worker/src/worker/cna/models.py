@@ -64,6 +64,7 @@ class OrchestratorInput(BaseModel):
     fixture: str | None = None
     max_workers: int = 2
     max_wait_minutes: int = 45
+    retry_issue: int | None = None
 
 
 class OrchestratorOutput(BaseModel):
