@@ -37,7 +37,10 @@ class _SeedHook(agents.SandboxHook):
         result = await ctx.sandbox.execute(
             f"cat {archives} | base64 -d > repo.tar.gz && "
             "mkdir -p repo && tar xzf repo.tar.gz -C repo --strip-components=1 && "
-            "cd repo && git init -q && git add -A && "
+            "cd repo && git init -q && "
+            "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
+            "'__pycache__/' '*.pyc' >> .git/info/exclude && "
+            "git add -A && "
             "git -c user.name=seed -c user.email=seed@localhost commit -qm seed",
             timeout_seconds=240,
         )
@@ -45,7 +48,9 @@ class _SeedHook(agents.SandboxHook):
             raise RuntimeError(f"seeding failed: {result.stderr[-500:]}")
 
     async def on_destroy(self, ctx: agents.SandboxCallbackContext) -> None:
-        status = await ctx.sandbox.execute("cd repo && git status --porcelain")
+        status = await ctx.sandbox.execute(
+            "cd repo && git status --porcelain --untracked-files=all"
+        )
         if status.exit_code != 0:
             raise RuntimeError(f"collecting changes failed: {status.stderr[-500:]}")
         files: dict[str, str] = {}
@@ -92,6 +97,15 @@ class SandboxAgentRunner:
                 ),
             )
             result = await agent.run(f"Work on task #{task.number}: {task.title}\n\n{task.body}")
+            if isinstance(result, agents.Failed):
+                details = result.error.details
+                status_code = details.get("status_code") if isinstance(details, dict) else None
+                reason = details.get("reason") if isinstance(details, dict) else None
+                raise RuntimeError(
+                    f"worker session failed [{result.error.code}]: {result.error.message} "
+                    f"(retryable={result.error.retryable}, status_code={status_code}, "
+                    f"reason={reason})"
+                )
             if not isinstance(result, agents.Completed):
                 raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
             if not output_path.exists():

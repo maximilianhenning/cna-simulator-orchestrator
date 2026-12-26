@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from mistralai import agents
+from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError
 
 import worker.cna.runner as runner_module
 from worker.cna.models import Task
@@ -51,14 +52,18 @@ async def test_seed_hook_uploads_payload_in_chunks(
         "cat /hook/files/repo.tar.gz.b64.0000 "
         "/hook/files/repo.tar.gz.b64.0001 | base64 -d > repo.tar.gz && "
     )
+    assert (
+        "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
+        "'__pycache__/' '*.pyc' >> .git/info/exclude" in sandbox.commands[0]
+    )
 
 
 class FakeSandbox:
     async def execute(self, command: str, timeout_seconds: int | None = None):
-        assert command == "cd repo && git status --porcelain"
+        assert command == "cd repo && git status --porcelain --untracked-files=all"
         return SimpleNamespace(
             exit_code=0,
-            stdout=" M changed.txt\nD  deleted.txt\n?? new.txt\n",
+            stdout=" M changed.txt\nD  deleted.txt\n?? new.txt\n?? nested/new.txt\n",
             stderr="",
         )
 
@@ -66,6 +71,7 @@ class FakeSandbox:
         return {
             "repo/changed.txt": b"changed content",
             "repo/new.txt": b"new content",
+            "repo/nested/new.txt": b"nested content",
         }[path]
 
 
@@ -111,6 +117,7 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
     assert changes.files == {
         "changed.txt": "changed content",
         "new.txt": "new content",
+        "nested/new.txt": "nested content",
     }
     assert changes.deleted == ["deleted.txt"]
     assert len(FakeAgent.instances) == 1
@@ -120,3 +127,37 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "model": "test-model",
         "api_key_env_var": "MISTRAL_CLIENT_API_KEY",
     }
+
+
+@pytest.mark.asyncio
+async def test_runner_reports_failed_agent_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeAgent.instances.clear()
+    monkeypatch.setattr(agents, "Agent", FakeAgent)
+
+    async def fail_run(self, prompt: str):
+        return agents.Failed(
+            session_id="session",
+            turn_id="turn",
+            cursor="cursor",
+            text=None,
+            error=ProtocolError(
+                message="Invalid image",
+                code="completion_rejected",
+                retryable=False,
+                details={"status_code": 400, "reason": "invalid_image"},
+            ),
+        )
+
+    monkeypatch.setattr(FakeAgent, "run", fail_run)
+    runner = SandboxAgentRunner(FakeGitHub(), model="test-model")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await runner.run(
+            Task(number=7, title="Example task", track="data"),
+            "test prompt",
+        )
+
+    assert str(exc_info.value) == (
+        "worker session failed [completion_rejected]: Invalid image "
+        "(retryable=False, status_code=400, reason=invalid_image)"
+    )
