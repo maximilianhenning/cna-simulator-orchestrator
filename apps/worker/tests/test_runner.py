@@ -60,10 +60,15 @@ async def test_seed_hook_uploads_payload_in_chunks(
 
 class FakeSandbox:
     async def execute(self, command: str, timeout_seconds: int | None = None):
-        assert command == "cd repo && git status --porcelain --untracked-files=all"
+        assert command == (
+            "cd repo && git status --porcelain -z --untracked-files=all --no-renames"
+        )
         return SimpleNamespace(
             exit_code=0,
-            stdout=" M changed.txt\nD  deleted.txt\n?? new.txt\n?? nested/new.txt\n",
+            stdout=(
+                " M changed.txt\0D  deleted.txt\0?? new.txt\0"
+                "?? nested/new.txt\0D  old-name.txt\0A  new-name.txt\0"
+            ),
             stderr="",
         )
 
@@ -72,6 +77,7 @@ class FakeSandbox:
             "repo/changed.txt": b"changed content",
             "repo/new.txt": b"new content",
             "repo/nested/new.txt": b"nested content",
+            "repo/new-name.txt": b"renamed content",
         }[path]
 
 
@@ -118,8 +124,9 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "changed.txt": "changed content",
         "new.txt": "new content",
         "nested/new.txt": "nested content",
+        "new-name.txt": "renamed content",
     }
-    assert changes.deleted == ["deleted.txt"]
+    assert changes.deleted == ["deleted.txt", "old-name.txt"]
     assert len(FakeAgent.instances) == 1
     completion = FakeAgent.instances[0].kwargs["completion"]
     assert completion.model_dump(include={"type", "model", "api_key_env_var"}) == {

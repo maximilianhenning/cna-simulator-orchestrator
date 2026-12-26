@@ -49,16 +49,16 @@ class _SeedHook(agents.SandboxHook):
 
     async def on_destroy(self, ctx: agents.SandboxCallbackContext) -> None:
         status = await ctx.sandbox.execute(
-            "cd repo && git status --porcelain --untracked-files=all"
+            "cd repo && git status --porcelain -z --untracked-files=all --no-renames"
         )
         if status.exit_code != 0:
             raise RuntimeError(f"collecting changes failed: {status.stderr[-500:]}")
         files: dict[str, str] = {}
         deleted: list[str] = []
-        for line in status.stdout.splitlines():
-            if len(line) < 4:
+        for entry in status.stdout.split("\0"):
+            if len(entry) < 4:
                 continue
-            code, path = line[:2], line[3:].strip()
+            code, path = entry[:2], entry[3:]
             if "D" in code:
                 deleted.append(path)
                 continue
