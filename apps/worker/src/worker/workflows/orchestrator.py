@@ -51,7 +51,9 @@ async def mark_claimed(task_numbers: list[int]) -> None:
         )
 
 
-@workflows.activity(retry_policy_max_attempts=1)
+@workflows.activity(
+    start_to_close_timeout=timedelta(minutes=45), retry_policy_max_attempts=1
+)
 async def run_agent(task: Task, prompt: str) -> WorkerChanges:
     from worker.cna.github import GitHubClient
     from worker.cna.runner import SandboxAgentRunner

@@ -30,6 +30,12 @@ ACTIVITIES = [
 ]
 
 
+def test_run_agent_activity_has_explicit_worker_timeout() -> None:
+    assert run_agent.__wf_activity_params__["start_to_close_timeout_seconds"] == timedelta(
+        minutes=45
+    ).total_seconds()
+
+
 @pytest.mark.asyncio
 async def test_demo_fixture_claims_only_ready_task(temporal_env) -> None:
     async with create_test_worker(
