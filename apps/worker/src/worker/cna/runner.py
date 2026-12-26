@@ -9,6 +9,8 @@ from mistralai import agents
 from .github import GitHubClient
 from .models import Task, WorkerChanges
 
+_UPLOAD_CHUNK_BYTES = 512 * 1024
+
 
 class WorkerRunner(Protocol):
     async def run(self, task: Task, prompt: str) -> WorkerChanges: ...
@@ -20,9 +22,19 @@ class _SeedHook(agents.SandboxHook):
         self.output_path = output_path
 
     async def on_create(self, ctx: agents.SandboxCallbackContext) -> None:
-        payload = shlex.quote(self.tarball_b64)
+        payload = self.tarball_b64.encode("ascii")
+        if not payload:
+            raise ValueError("repository tarball is empty")
+        paths: list[str] = []
+        for index, offset in enumerate(range(0, len(payload), _UPLOAD_CHUNK_BYTES)):
+            path = await ctx.sandbox.write_file(
+                f"repo.tar.gz.b64.{index:04d}",
+                payload[offset : offset + _UPLOAD_CHUNK_BYTES],
+            )
+            paths.append(path)
+        archives = " ".join(shlex.quote(path) for path in paths)
         result = await ctx.sandbox.execute(
-            f"echo {payload} | base64 -d > repo.tar.gz && "
+            f"cat {archives} | base64 -d > repo.tar.gz && "
             "mkdir -p repo && tar xzf repo.tar.gz -C repo --strip-components=1 && "
             "cd repo && git init -q && git add -A && "
             "git -c user.name=seed -c user.email=seed@localhost commit -qm seed",

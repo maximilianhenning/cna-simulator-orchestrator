@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from mistralai import agents
 
+import worker.cna.runner as runner_module
 from worker.cna.models import Task
 from worker.cna.runner import SandboxAgentRunner, _SeedHook
 
@@ -15,6 +16,41 @@ def test_seed_hook_round_trip_uses_json_constructor_arguments(tmp_path) -> None:
 
     assert restored.tarball_b64 == "dA=="
     assert restored.output_path == str(output_path)
+
+
+class FakeSeedSandbox:
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, bytes]] = []
+        self.commands: list[str] = []
+
+    async def write_file(self, name: str, content: bytes) -> str:
+        self.uploads.append((name, content))
+        return f"/hook/files/{name}"
+
+    async def execute(self, command: str, timeout_seconds: int | None = None):
+        self.commands.append(command)
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+
+@pytest.mark.asyncio
+async def test_seed_hook_uploads_payload_in_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_module, "_UPLOAD_CHUNK_BYTES", 4)
+    sandbox = FakeSeedSandbox()
+    hook = _SeedHook("YWJjZGVm", "/tmp/changes.json")
+
+    await hook.on_create(SimpleNamespace(sandbox=sandbox))
+
+    assert [name for name, _ in sandbox.uploads] == [
+        "repo.tar.gz.b64.0000",
+        "repo.tar.gz.b64.0001",
+    ]
+    assert b"".join(content for _, content in sandbox.uploads) == b"YWJjZGVm"
+    assert sandbox.commands[0].startswith(
+        "cat /hook/files/repo.tar.gz.b64.0000 "
+        "/hook/files/repo.tar.gz.b64.0001 | base64 -d > repo.tar.gz && "
+    )
 
 
 class FakeSandbox:
