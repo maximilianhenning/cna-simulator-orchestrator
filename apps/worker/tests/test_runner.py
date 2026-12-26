@@ -142,6 +142,7 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
     assert kwargs["builtins"].background_processes is False
     assert len(kwargs["guardrails"]) == 1
     assert isinstance(kwargs["guardrails"][0], WorkerMemoryGuardrail)
+    assert kwargs["environment"].wait_ready_timeout_seconds == 900
 
 
 @pytest.mark.asyncio

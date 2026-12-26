@@ -101,6 +101,7 @@ class SandboxAgentRunner:
                             email="cna-orchestrator@users.noreply.github.com",
                         ),
                     ],
+                    wait_ready_timeout_seconds=900,
                     network=agents.Network.all(),
                 ),
             )
