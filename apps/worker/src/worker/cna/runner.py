@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from mistralai import agents
+from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralCompletionConfig
 
 from .github import GitHubClient
 from .models import Task, WorkerChanges
@@ -73,6 +74,10 @@ class SandboxAgentRunner:
             output_path = Path(directory) / "changes.json"
             agent = agents.Agent(
                 model=self.model,
+                completion=MistralCompletionConfig(
+                    model=self.model,
+                    api_key_env_var="MISTRAL_CLIENT_API_KEY",
+                ),
                 name="cna-worker",
                 instructions=prompt,
                 environment=agents.MistralSandbox(

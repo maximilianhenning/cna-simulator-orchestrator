@@ -70,8 +70,12 @@ class FakeSandbox:
 
 
 class FakeAgent:
+    instances = []
+
     def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
         self.environment = kwargs["environment"]
+        FakeAgent.instances.append(self)
 
     async def run(self, prompt: str):
         assert "Work on task #7: Example task" in prompt
@@ -95,6 +99,7 @@ class FakeGitHub:
 
 @pytest.mark.asyncio
 async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeAgent.instances.clear()
     monkeypatch.setattr(agents, "Agent", FakeAgent)
     runner = SandboxAgentRunner(FakeGitHub(), model="test-model")
 
@@ -108,3 +113,10 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "new.txt": "new content",
     }
     assert changes.deleted == ["deleted.txt"]
+    assert len(FakeAgent.instances) == 1
+    completion = FakeAgent.instances[0].kwargs["completion"]
+    assert completion.model_dump(include={"type", "model", "api_key_env_var"}) == {
+        "type": "mistral",
+        "model": "test-model",
+        "api_key_env_var": "MISTRAL_CLIENT_API_KEY",
+    }
