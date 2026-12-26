@@ -49,6 +49,8 @@ GitHub API.
 - Workspace secret `CNA_GITHUB_TOKEN`: fine-grained PAT scoped to
   `maximilianhenning/cna-simulator` only, with Contents, Issues and Pull requests
   read/write and Actions read. Bound to the deployment as env var `CNA_GITHUB_TOKEN`.
+- Workspace secret `mistral_api_key`: bound to the deployment as env var
+  `MISTRAL_CLIENT_API_KEY`, which the worker's explicit completion configuration reads.
 - Optional env vars: `CNA_REPO` (default `maximilianhenning/cna-simulator`),
   `CNA_WORKER_MODEL` (default `mistral-large-4`).
 - Deployer roles: Workflows access; `cloud_user` for the worker sandboxes.
@@ -113,12 +115,17 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - The PAT is scoped to the simulator repo only, so workers cannot modify this
   orchestrator repository.
 - Merge policy is deterministic code (`worker/cna/policy.py`), not model judgment.
+- Worker sessions cap at 128 iterations, compact at 50K tokens, and disable
+  subagents and background processes. `worker/cna/memory.py` rejects direct PDF
+  reads and binary-shell shortcuts, truncates large tool results, and bounds image
+  payloads. Early stop reasons are rejected instead of publishing partial work.
 
 ## Known limitations (v1)
 
-- The sandboxed worker path (`worker/cna/runner.py`) is written against the
-  documented Agents SDK API but has not yet run against a live deployment; the
-  first real run is a pilot on one low-risk task.
+- The end-to-end sandboxed publishing path is still being piloted on one low-risk
+  task. Managed worker memory sizing is fixed by Mistral, so the tool-output and
+  image budgets above are required; a managed Agent runtime remains a possible
+  future alternative if those limits are insufficient.
 - Parallel map-terrain tasks require the file sharding described in
   `docs/AUTOMATION.md` in the simulator repo; until then, schedule map tasks
   sequentially (`max_workers: 1` for map-only boards).

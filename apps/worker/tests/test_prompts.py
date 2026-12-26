@@ -19,6 +19,8 @@ def test_prompt_contains_task_and_binding_rules() -> None:
     assert "#17 Transcribe the barrage CRT!" in prompt
     assert "Source: S1 PDF 97." in prompt
     assert "Never invent rules" in prompt
+    assert "Never read a PDF directly" in prompt
+    assert "150 DPI or lower" in prompt
     assert "needs-human" in prompt
     assert "Never git add -A" in prompt
     assert "OWNERSHIP DOC" in prompt

@@ -5,6 +5,7 @@ from mistralai import agents
 from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError
 
 import worker.cna.runner as runner_module
+from worker.cna.memory import WorkerMemoryGuardrail
 from worker.cna.models import Task
 from worker.cna.runner import SandboxAgentRunner, _SeedHook
 
@@ -134,6 +135,13 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "model": "test-model",
         "api_key_env_var": "MISTRAL_CLIENT_API_KEY",
     }
+    kwargs = FakeAgent.instances[0].kwargs
+    assert kwargs["max_iterations"] == 128
+    assert kwargs["auto_compact_threshold"] == 50_000
+    assert kwargs["builtins"].subagents is False
+    assert kwargs["builtins"].background_processes is False
+    assert len(kwargs["guardrails"]) == 1
+    assert isinstance(kwargs["guardrails"][0], WorkerMemoryGuardrail)
 
 
 @pytest.mark.asyncio
@@ -168,3 +176,28 @@ async def test_runner_reports_failed_agent_error(monkeypatch: pytest.MonkeyPatch
         "worker session failed [completion_rejected]: Invalid image "
         "(retryable=False, status_code=400, reason=invalid_image)"
     )
+
+
+@pytest.mark.asyncio
+async def test_runner_rejects_early_completed_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeAgent.instances.clear()
+    monkeypatch.setattr(agents, "Agent", FakeAgent)
+
+    async def finish_early(self, prompt: str):
+        return agents.Completed(
+            session_id="session",
+            turn_id="turn",
+            cursor="cursor",
+            text="unfinished",
+            output=None,
+            stop_reason="iteration_limit",
+        )
+
+    monkeypatch.setattr(FakeAgent, "run", finish_early)
+    runner = SandboxAgentRunner(FakeGitHub(), model="test-model")
+
+    with pytest.raises(RuntimeError, match="worker session ended early: iteration_limit"):
+        await runner.run(
+            Task(number=7, title="Example task", track="data"),
+            "test prompt",
+        )

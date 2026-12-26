@@ -8,6 +8,7 @@ from mistralai import agents
 from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralCompletionConfig
 
 from .github import GitHubClient
+from .memory import WorkerMemoryGuardrail
 from .models import Task, WorkerChanges
 
 _UPLOAD_CHUNK_BYTES = 512 * 1024
@@ -85,6 +86,13 @@ class SandboxAgentRunner:
                 ),
                 name="cna-worker",
                 instructions=prompt,
+                max_iterations=128,
+                auto_compact_threshold=50_000,
+                builtins=agents.Builtins(
+                    subagents=False,
+                    background_processes=False,
+                ),
+                guardrails=[WorkerMemoryGuardrail()],
                 environment=agents.MistralSandbox(
                     hooks=[
                         _SeedHook(base64.b64encode(tarball).decode(), str(output_path)),
@@ -108,6 +116,8 @@ class SandboxAgentRunner:
                 )
             if not isinstance(result, agents.Completed):
                 raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
+            if result.stop_reason is not None:
+                raise RuntimeError(f"worker session ended early: {result.stop_reason}")
             if not output_path.exists():
                 raise RuntimeError("worker session ended without producing changes")
             return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))

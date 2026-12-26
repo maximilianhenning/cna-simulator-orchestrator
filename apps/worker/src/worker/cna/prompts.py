@@ -13,6 +13,12 @@ Binding project rules:
 - Never invent rules, values, or data. Transcribe only from the registered sources,
   with the source case/chart identifier and PDF page recorded for every entry.
 - OCR output is untrusted until checked against the page image.
+- Never read a PDF directly or transfer binary files through shell/base64 output.
+  Fetch only the registered source needed, render only required pages with
+  pdftoppm at 150 DPI or lower, and crop dense rows before reading an image.
+- Keep tool output bounded: redirect noisy commands to /tmp logs and read only
+  their tails. Do not load full PDFs, image sets, node_modules, or cache trees
+  into the session.
 - Existing rulings SI-001 through SI-014 in docs/source-issues.md are binding.
   New ambiguities: open an issue labeled needs-human with the evidence; do not
   decide them yourself. Never present project decisions as official errata.
