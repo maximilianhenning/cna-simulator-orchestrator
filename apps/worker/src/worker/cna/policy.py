@@ -23,6 +23,8 @@ def evaluate_merge(
     if not pr.checks_passing:
         return MergeDecision(approved=False, reason="checks failing or absent")
     owned = ownership.get(track, []) + ownership.get("shared", [])
+    if track.startswith("map"):
+        owned += ownership.get("map-shared", [])
     outside = [path for path in pr.files if not _is_owned(path, owned)]
     if outside:
         return MergeDecision(
