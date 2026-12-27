@@ -245,7 +245,34 @@ class CnaOrchestratorWorkflow:
                     pr_number=result.pr_number, merged=False, reason=decision.reason
                 )
 
-        pairs = await asyncio.gather(*[process(task) for task in claimed])
+        async def process_safe(task: Task) -> tuple[WorkerResult, MergeOutcome]:
+            """Wrapper that catches failures and unclaims the task for retry."""
+            try:
+                return await process(task)
+            except Exception as error:
+                from worker.cna.github import GitHubClient
+
+                client = GitHubClient.from_env()
+                reason = f"worker failed: {type(error).__name__}: {str(error)[:300]}"
+                try:
+                    await client._request(
+                        "DELETE",
+                        f"/repos/{client.repo}/issues/{task.number}/labels/status%2Fin-flight",
+                    )
+                    await client.comment_issue(
+                        task.number,
+                        f"Orchestrator run failed: {reason}\n\n"
+                        "Issue returned to status/ready for retry on the next run.",
+                    )
+                except Exception:
+                    pass
+                return WorkerResult(
+                    task_number=task.number,
+                    branch="",
+                    summary=reason,
+                ), MergeOutcome(pr_number=0, merged=False, reason=reason)
+
+        pairs = await asyncio.gather(*[process_safe(task) for task in claimed])
         output.results = [result for result, _ in pairs]
         output.merges = [outcome for _, outcome in pairs]
         return output
