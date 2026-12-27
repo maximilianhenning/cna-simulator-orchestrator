@@ -136,7 +136,7 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "api_key_env_var": "MISTRAL_CLIENT_API_KEY",
     }
     kwargs = FakeAgent.instances[0].kwargs
-    assert kwargs["max_iterations"] == 128
+    assert kwargs["max_iterations"] == 512
     assert kwargs["auto_compact_threshold"] == 50_000
     assert kwargs["builtins"].subagents is False
     assert kwargs["builtins"].background_processes is False

@@ -19,14 +19,14 @@ def test_agent_accepts_memory_guardrail() -> None:
             model="mistral-large-4",
             api_key_env_var="MISTRAL_CLIENT_API_KEY",
         ),
-        max_iterations=128,
+        max_iterations=512,
         auto_compact_threshold=50_000,
         builtins=agents.Builtins(subagents=False, background_processes=False),
         guardrails=[WorkerMemoryGuardrail()],
         environment=agents.MistralSandbox(network=agents.Network.all()),
     )
 
-    assert agent.max_iterations == 128
+    assert agent.max_iterations == 512
     assert agent.auto_compact_threshold == 50_000
     assert isinstance(agent._bundle.harness.guardrails[0], WorkerMemoryGuardrail)
 

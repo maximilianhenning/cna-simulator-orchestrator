@@ -8,8 +8,8 @@ from mistralai.vibe.harness.app_server.session import ContentBlock
 
 MAX_TOOL_TEXT_BYTES = 64_000
 MAX_IMAGE_BYTES = 1_000_000
-MAX_SESSION_IMAGE_BYTES = 8_000_000
-MAX_SESSION_IMAGES = 12
+MAX_SESSION_IMAGE_BYTES = 16_000_000
+MAX_SESSION_IMAGES = 24
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 _BINARY_OUTPUT_COMMAND = re.compile(

@@ -86,7 +86,7 @@ class SandboxAgentRunner:
                 ),
                 name="cna-worker",
                 instructions=prompt,
-                max_iterations=128,
+                max_iterations=512,
                 auto_compact_threshold=50_000,
                 builtins=agents.Builtins(
                     subagents=False,
