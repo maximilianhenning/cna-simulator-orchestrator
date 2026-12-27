@@ -52,7 +52,7 @@ async def mark_claimed(task_numbers: list[int]) -> None:
 
 
 @workflows.activity(
-    start_to_close_timeout=timedelta(minutes=45), retry_policy_max_attempts=1
+    start_to_close_timeout=timedelta(minutes=90), retry_policy_max_attempts=1
 )
 async def run_agent(task: Task, prompt: str) -> WorkerChanges:
     from worker.cna.github import GitHubClient

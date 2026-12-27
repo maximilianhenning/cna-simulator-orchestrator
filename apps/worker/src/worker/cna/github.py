@@ -216,7 +216,8 @@ class GitHubClient:
             )
         ).json()
         runs = checks.get("check_runs", [])
-        pending = any(run["status"] != "completed" for run in runs)
+        # Empty runs means CI hasn't started yet — treat as pending, not failing.
+        pending = len(runs) == 0 or any(run["status"] != "completed" for run in runs)
         passing = (
             bool(runs)
             and not pending
