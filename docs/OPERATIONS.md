@@ -113,7 +113,7 @@ create_workflow_schedule(
     schedule={
         "input": {"dry_run": False, "max_workers": 2, "max_wait_minutes": 60},
         "intervals": [{"every": "PT30M"}],
-        "policy": {"overlap": 1, "pause_on_failure": True},
+        "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 
@@ -124,7 +124,7 @@ create_workflow_schedule(
     schedule={
         "input": {},
         "intervals": [{"every": "PT6H"}],
-        "policy": {"overlap": 1, "pause_on_failure": True},
+        "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 
@@ -135,7 +135,7 @@ create_workflow_schedule(
     schedule={
         "input": {"dry_run": True},
         "cron_expressions": ["0 6 * * *"],
-        "policy": {"overlap": 1, "pause_on_failure": True},
+        "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 ```
