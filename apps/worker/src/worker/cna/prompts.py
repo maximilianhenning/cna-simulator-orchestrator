@@ -27,6 +27,13 @@ Binding project rules:
 - Stack: TypeScript on Node.js >= 22, zero runtime dependencies, node:test.
   Do not add dependencies without justification.
 - npm test, npm run typecheck and npm run build must pass before you finish.
+- When adding data records (terrain, charts, counters, OA rows), check for and
+  update any tests that assert specific counts, totals, or set sizes. Tests like
+  "base terrain counts match pilot + classifier-auto-accept sets" or "verification
+  method breakdown" have hardcoded expectations that break when you add records.
+  Search the test directory for the module you edited and update every count
+  assertion to match your changes. Run npm test and fix every failure before
+  finishing — a red test suite means your PR will be rejected by CI.
 - Stage files by explicit path. Never git add -A. Never commit .cache/, dist/,
   node_modules/ or coverage output.
 - Update docs/rules-coverage.md with case-level entries (source + PDF page, module,

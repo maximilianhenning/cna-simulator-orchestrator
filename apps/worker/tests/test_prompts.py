@@ -25,6 +25,7 @@ def test_prompt_contains_task_and_binding_rules() -> None:
     assert "Never git add -A" in prompt
     assert "OWNERSHIP DOC" in prompt
     assert "Do not push anywhere" in prompt
+    assert "count" in prompt.lower() and "test" in prompt.lower()
 
 
 def test_branch_name_is_slugified() -> None:
