@@ -76,6 +76,47 @@ class GitHubClient:
             "POST", f"/repos/{self.repo}/issues/{issue_number}/comments", json={"body": body}
         )
 
+    async def create_issue(
+        self, title: str, body: str, labels: list[str]
+    ) -> int:
+        response = await self._request(
+            "POST",
+            f"/repos/{self.repo}/issues",
+            json={"title": title, "body": body, "labels": labels},
+        )
+        return response.json()["number"]
+
+    async def list_recent_closed_issues(self, since_days: int = 7) -> list[dict]:
+        from datetime import datetime, timedelta, timezone
+
+        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/issues",
+            params={"state": "closed", "since": since, "per_page": 100},
+        )
+        return [
+            {"number": raw["number"], "title": raw["title"]}
+            for raw in response.json()
+            if "pull_request" not in raw
+        ]
+
+    async def list_open_prs(self) -> list[dict]:
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/pulls",
+            params={"state": "open", "per_page": 100},
+        )
+        return [
+            {
+                "number": raw["number"],
+                "title": raw["title"],
+                "head": raw["head"]["ref"],
+                "draft": raw.get("draft", False),
+            }
+            for raw in response.json()
+        ]
+
     async def get_text_file(self, path: str, ref: str = "main") -> str:
         response = await self._request(
             "GET", f"/repos/{self.repo}/contents/{path}", params={"ref": ref}

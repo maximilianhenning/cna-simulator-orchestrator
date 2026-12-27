@@ -127,6 +127,62 @@ async def merge_pr(pr_number: int, expected_head_sha: str) -> MergeOutcome:
     return await GitHubClient.from_env().merge_pr(pr_number, expected_head_sha)
 
 
+@workflows.activity()
+async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
+    """Deterministic quality checks before merge. Catches what CI cannot."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    issues: list[str] = []
+
+    pr = (await client._request("GET", f"/repos/{client.repo}/pulls/{pr_number}")).json()
+    body = pr.get("body") or ""
+    files = (
+        await client._request(
+            "GET", f"/repos/{client.repo}/pulls/{pr_number}/files", params={"per_page": 100}
+        )
+    ).json()
+
+    # Check 1: PR body references the issue
+    if f"#{task.number}" not in body and f"Closes #{task.number}" not in body:
+        issues.append(f"PR body does not reference issue #{task.number}")
+
+    # Check 2: data/chart files have source references
+    for raw in files:
+        path = raw["filename"]
+        if path.startswith("src/scenario/") and path.endswith(".ts"):
+            content = (await client._request(
+                "GET", f"/repos/{client.repo}/contents/{path}",
+                params={"ref": pr["head"]["ref"]},
+            )).json()
+            import base64
+            text = base64.b64decode(content["content"]).decode()
+            if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
+                issues.append(f"{path} lacks source attribution")
+
+    # Check 3: source file changes include test changes
+    src_files = {f["filename"] for f in files if f["filename"].startswith("src/")}
+    test_files = {f["filename"] for f in files if f["filename"].startswith("test/")}
+    for src in src_files:
+        base = src.replace("src/", "").replace(".ts", "")
+        has_test = any(base.split("/")[-1] in t for t in test_files)
+        if not has_test and not src.endswith("index.ts"):
+            issues.append(f"{src} changed without matching test file")
+
+    if issues:
+        await client.comment_issue(
+            task.number,
+            f"Pre-merge review found issues on PR #{pr_number}:\n"
+            + "\n".join(f"- {i}" for i in issues)
+            + "\n\nPR left open for manual review.",
+        )
+        return MergeOutcome(
+            pr_number=pr_number, merged=False,
+            reason="pre-merge review: " + "; ".join(issues),
+        )
+    return MergeOutcome(pr_number=pr_number, merged=True, reason="pre-merge review passed")
+
+
 @workflows.workflow.define(name="cna-orchestrator")
 class CnaOrchestratorWorkflow:
     @workflows.workflow.entrypoint
@@ -177,6 +233,9 @@ class CnaOrchestratorWorkflow:
                 view = await fetch_pr_status(result.pr_number)
                 decision = evaluate_merge(view, task.track, snapshot.ownership)
                 if decision.approved:
+                    review = await pre_merge_review(result.pr_number, task)
+                    if not review.merged:
+                        return result, review
                     outcome = await merge_pr(result.pr_number, view.head_sha)
                     return result, outcome
                 if decision.reason == "checks pending" and workflow.now() < deadline:
