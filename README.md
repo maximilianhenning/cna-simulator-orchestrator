@@ -125,6 +125,8 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 
 - **Deployment:** `cna-orchestrator-worker` (hardened, managed)
 - **Studio URL:** https://console.mistral.ai/build/workflows/deployments/cna-orchestrator-worker
+- **Operations guide:** [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — full deployment,
+  schedule recovery, secret management, and disaster recovery instructions
 - **Schedules:**
   - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=2`
   - `cna-digest`: every 6 hours (board status summary)

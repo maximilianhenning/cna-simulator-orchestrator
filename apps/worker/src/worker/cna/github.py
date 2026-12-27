@@ -71,6 +71,14 @@ class GitHubClient:
             json={"labels": [label]},
         )
 
+    async def remove_label(self, issue_number: int, label: str) -> None:
+        from urllib.parse import quote
+
+        await self._request(
+            "DELETE",
+            f"/repos/{self.repo}/issues/{issue_number}/labels/{quote(label, safe='')}",
+        )
+
     async def comment_issue(self, issue_number: int, body: str) -> None:
         await self._request(
             "POST", f"/repos/{self.repo}/issues/{issue_number}/comments", json={"body": body}

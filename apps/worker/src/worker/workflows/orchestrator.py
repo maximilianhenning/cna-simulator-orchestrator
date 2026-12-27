@@ -255,10 +255,7 @@ class CnaOrchestratorWorkflow:
                 client = GitHubClient.from_env()
                 reason = f"worker failed: {type(error).__name__}: {str(error)[:300]}"
                 try:
-                    await client._request(
-                        "DELETE",
-                        f"/repos/{client.repo}/issues/{task.number}/labels/status%2Fin-flight",
-                    )
+                    await client.remove_label(task.number, "status/in-flight")
                     await client.comment_issue(
                         task.number,
                         f"Orchestrator run failed: {reason}\n\n"
