@@ -115,19 +115,41 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - The PAT is scoped to the simulator repo only, so workers cannot modify this
   orchestrator repository.
 - Merge policy is deterministic code (`worker/cna/policy.py`), not model judgment.
-- Worker sessions cap at 128 iterations, compact at 50K tokens, and disable
-  subagents and background processes. `worker/cna/memory.py` rejects direct PDF
-  reads and binary-shell shortcuts, truncates large tool results, and bounds image
-  payloads. Early stop reasons are rejected instead of publishing partial work.
+- Worker sessions cap at 512 iterations, 90-minute timeout, compact at 50K tokens,
+  and disable subagents and background processes. `worker/cna/memory.py` rejects
+  direct PDF reads and binary-shell shortcuts, truncates large tool results, and
+  bounds image payloads (24 images / 16MB per session). Early stop reasons are
+  rejected instead of publishing partial work.
+
+## Deployment (live on Mistral Studio)
+
+- **Deployment:** `cna-orchestrator-worker` (hardened, managed)
+- **Studio URL:** https://console.mistral.ai/build/workflows/deployments/cna-orchestrator-worker
+- **Schedules:**
+  - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=2`
+  - `cna-digest`: every 6 hours (board status summary)
+  - `cna-decompose`: daily 06:00 UTC (gap detection from progress docs)
+- **Pilot result:** Issue #38 → PR #93 merged successfully (2026-12-27).
+  Agent worked 42 minutes, transcribed Commonwealth characteristics chart,
+  CI passed, auto-merge blocked only by a CI-pending race condition (since fixed).
+
+## Additional workflows
+
+- **`cna-digest`** (`workflows/digest.py`): posts board status summaries to a
+  dedicated GitHub issue every 6 hours. Reports claimable tasks, in-flight work,
+  blocked issues, open PRs, and weekly closes.
+- **`cna-decompose`** (`workflows/decompose.py`): reads progress docs
+  (`progress.md`, `mechanics-progress.md`, `rules-coverage.md`), detects
+  quantified gaps not yet on the issue board, and files properly-labeled issues.
+  Deterministic and rule-based. Uses `auto-decomposed` label to prevent duplicates.
 
 ## Known limitations (v1)
 
-- The end-to-end sandboxed publishing path is still being piloted on one low-risk
-  task. Managed worker memory sizing is fixed by Mistral, so the tool-output and
-  image budgets above are required; a managed Agent runtime remains a possible
-  future alternative if those limits are insufficient.
-- Parallel map-terrain tasks require the file sharding described in
-  `docs/AUTOMATION.md` in the simulator repo; until then, schedule map tasks
-  sequentially (`max_workers: 1` for map-only boards).
+- Map feature layers (locations, facilities, surfaces, hexsides, adjacency) are
+  largely untranscribed. Base terrain sharding enables parallel section work, but
+  feature files (`map-features.ts`) remain single-writer.
+- The `cna-decompose` gap detectors are rule-based and doc-format-specific.
+  They handle map terrain manifest tables and rules-coverage "Not implemented"
+  rows, but more sophisticated decomposition may need additional detectors.
 - Check polling waits up to `max_wait_minutes` per PR; longer CI means the PR is
   left unmerged with reason `checks pending` for a later run.
