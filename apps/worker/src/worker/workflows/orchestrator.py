@@ -343,6 +343,14 @@ async def close_pr_with_comment(pr_number: int, comment: str) -> None:
 
 
 @workflows.activity()
+async def comment_on_issue(issue_number: int, comment: str) -> None:
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    await client.comment_issue(issue_number, comment)
+
+
+@workflows.activity()
 async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     """Deterministic quality checks before merge. Catches what CI cannot."""
     from worker.cna.github import GitHubClient
@@ -508,9 +516,7 @@ class CnaOrchestratorWorkflow:
             pr_files_response = await fetch_pr_status(result.pr_number)
             conflict_warnings = await check_shared_file_conflicts(pr_files_response.files)
             if conflict_warnings:
-                from worker.cna.github import GitHubClient
-                client = GitHubClient.from_env()
-                await client.comment_issue(
+                await comment_on_issue(
                     task.number,
                     f"⚠️ Shared-file conflict risk on PR #{result.pr_number}:\n"
                     + "\n".join(f"- {w}" for w in conflict_warnings)
