@@ -275,6 +275,39 @@ async def open_task_pr(task: Task, branch: str, changes: WorkerChanges) -> Worke
     )
 
 
+SHARED_CONFLICT_FILES = {
+    "docs/rules-coverage.md",
+    "docs/source-issues.md",
+    "docs/automation/progress-log.md",
+}
+
+
+@workflows.activity()
+async def check_shared_file_conflicts(files: list[str]) -> list[str]:
+    """Check if any open PR modifies the same shared files. Returns warnings."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    overlapping = SHARED_CONFLICT_FILES & set(files)
+    if not overlapping:
+        return []
+
+    open_prs = await client.list_open_prs()
+    warnings: list[str] = []
+    for pr in open_prs:
+        try:
+            pr_files = await client.get_pr_files(pr["number"])
+            pr_file_names = {f["filename"] for f in pr_files}
+            conflict_files = overlapping & pr_file_names
+            if conflict_files:
+                warnings.append(
+                    f"PR #{pr['number']} also modifies: {sorted(conflict_files)}"
+                )
+        except Exception:
+            pass
+    return warnings
+
+
 @workflows.activity()
 async def check_resume(task: Task) -> dict | None:
     """Check for an existing open PR for this task. Returns previous work context or None."""
@@ -471,6 +504,19 @@ class CnaOrchestratorWorkflow:
                 return result, MergeOutcome(
                     pr_number=0, merged=False, reason="no pull request"
                 )
+            # Check for shared-file conflicts with other open PRs
+            pr_files_response = await fetch_pr_status(result.pr_number)
+            conflict_warnings = await check_shared_file_conflicts(pr_files_response.files)
+            if conflict_warnings:
+                from worker.cna.github import GitHubClient
+                client = GitHubClient.from_env()
+                await client.comment_issue(
+                    task.number,
+                    f"⚠️ Shared-file conflict risk on PR #{result.pr_number}:\n"
+                    + "\n".join(f"- {w}" for w in conflict_warnings)
+                    + "\n\nMerge may conflict. Consider rebasing before merge.",
+                )
+
             # Run pre-merge review immediately — it checks PR body, file ownership,
             # and test coverage, none of which depend on CI results. This runs
             # while CI is still executing, parallelizing what was previously sequential.

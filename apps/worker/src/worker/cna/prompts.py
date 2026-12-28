@@ -47,8 +47,12 @@ Binding project rules:
 - Stage files by explicit path. Never git add -A. Never commit .cache/, dist/,
   node_modules/ or coverage output.
 - Update docs/rules-coverage.md with case-level entries (source + PDF page, module,
-  rule IDs, test links) for every rule area you touch, and update the progress log
-  named in docs/AUTOMATION.md for your track.
+  rule IDs, test links) for every rule area you touch.
+- Append a progress entry to your track's log file:
+  - track/map* → `docs/automation/progress-log-map.md`
+  - track/data → `docs/automation/progress-log-data.md`
+  - track/mechanics → `docs/automation/progress-log-mechanics.md`
+  Do NOT edit `docs/automation/progress-log.md` (coordinator-only) or other tracks' logs.
 - Stay inside your track's file ownership (below). Do not edit files owned by other
   tracks; record needed changes as a note in your PR body instead.
 - Do not push anywhere and do not merge anything. Leave your changes in the working
