@@ -57,8 +57,41 @@ File ownership for all tracks:
 """
 
 
+MAP_WORKFLOW = """
+## Map verification workflow (binding for track/map-* tasks)
+
+You are doing visual map terrain verification. Follow this proven workflow:
+
+1. **Source setup** (do this FIRST, before any verification):
+   - Download S6.10 from https://www.spigames.net/spigames.net/rules_downloads.htm
+   - Render the map section PDF and TERRAIN KEY (PDF 1) at 150 DPI: `pdftoppm -png -r 150 -f <page> -l <page> input.pdf output`
+   - The TERRAIN KEY on PDF 1 is your ground truth for all terrain class decisions.
+
+2. **Generate classifier candidates**:
+   - Run `python3 scripts/hash-hex-tiles.py --section <X> --classify-all` to get ranked predictions.
+   - Prioritize: rare classes (rough, salt-marsh, coast) > low-confidence predictions > bulk clear/sea.
+   - Do NOT spend time verifying high-confidence clear/sea predictions — those are already auto-accepted.
+
+3. **Visual verification method**:
+   - Crop ±160px around each candidate hex at 3× upscale for contextual reads.
+   - Compare directly against the printed TERRAIN KEY symbols.
+   - Contact sheets alone are unreliable — edge contamination from neighboring hexes causes false positives. Always resolve with high-zoom contextual crops.
+   - If a classifier prediction conflicts with visual evidence, trust the visual evidence and note the correction.
+
+4. **Recording**:
+   - Add records to `src/scenario/map-terrain/section-<x>.ts` using the `verified()` helper.
+   - Include: hexId, base terrain, verification: 'visual-tile', verifiedAt date, source, and notes describing the visual evidence.
+   - Update count assertions in `test/map-terrain.test.ts` to match your changes.
+
+5. **Quality bar**:
+   - Every record must be visually verified — do not add classifier-auto-accept records.
+   - If a hex is ambiguous after multiple reads, skip it and note it in docs/progress.md rather than guessing.
+   - Aim for 30-50 verified hexes per session. Quality over quantity.
+"""
+
+
 def build_worker_prompt(task: Task, ownership_doc: str) -> str:
-    return STANDING_RULES.format(
+    prompt = STANDING_RULES.format(
         number=task.number,
         title=task.title,
         track=task.track,
@@ -66,6 +99,9 @@ def build_worker_prompt(task: Task, ownership_doc: str) -> str:
         body=task.body,
         ownership_doc=ownership_doc,
     )
+    if task.track.startswith("map"):
+        prompt += MAP_WORKFLOW
+    return prompt
 
 
 def branch_name(task: Task) -> str:

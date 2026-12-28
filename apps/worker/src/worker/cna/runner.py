@@ -29,10 +29,47 @@ class WorkerRunner(Protocol):
     async def run(self, task: Task, prompt: str) -> WorkerChanges: ...
 
 
+import base64
+import os
+import shlex
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Protocol
+
+from mistralai import agents
+from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralCompletionConfig
+
+from .github import GitHubClient
+from .memory import WorkerMemoryGuardrail
+from .models import Task, WorkerChanges
+
+_UPLOAD_CHUNK_BYTES = 512 * 1024
+
+# Map section → S1 PDF page number (1-indexed). S1 contains all five map sections.
+MAP_SECTION_PAGES = {"a": 188, "b": 189, "c": 190, "d": 191, "e": 192}
+TERRAIN_KEY_PAGE = 188  # TERRAIN KEY is printed on the Map A page
+S1_PDF_URL = "https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf"
+
+# MistralSandbox only supports Network.none() and Network.all() — not Network.allow().
+# Fine-grained host allowlisting requires BashkitSandbox or LocalDockerSandbox.
+# Set CNA_WORKER_NETWORK=none to disable network (requires pre-cached npm deps and sources).
+# Default is "all" since workers need npm ci and source PDF fetching.
+def _get_network() -> agents.Network:
+    mode = os.environ.get("CNA_WORKER_NETWORK", "all").lower()
+    if mode == "none":
+        return agents.Network.none()
+    return agents.Network.all()
+
+
+class WorkerRunner(Protocol):
+    async def run(self, task: Task, prompt: str) -> WorkerChanges: ...
+
+
 class _SeedHook(agents.SandboxHook):
-    def __init__(self, tarball_b64: str, output_path: str) -> None:
+    def __init__(self, tarball_b64: str, output_path: str, task_track: str = "") -> None:
         self.tarball_b64 = tarball_b64
         self.output_path = output_path
+        self.task_track = task_track
 
     async def on_create(self, ctx: agents.SandboxCallbackContext) -> None:
         payload = self.tarball_b64.encode("ascii")
@@ -58,6 +95,41 @@ class _SeedHook(agents.SandboxHook):
         )
         if result.exit_code != 0:
             raise RuntimeError(f"seeding failed: {result.stderr[-500:]}")
+
+        # For map tasks, pre-download and render the source map pages so the
+        # worker can start verifying immediately instead of spending its session
+        # budget on PDF download and rendering.
+        if self.task_track.startswith("map"):
+            await self._pre_render_map_sources(ctx)
+
+    async def _pre_render_map_sources(self, ctx: agents.SandboxCallbackContext) -> None:
+        """Download S1 PDF and pre-render map pages for map verification tasks."""
+        # Extract section letter from track label (e.g. "map-section-a" → "a", "map" → "")
+        section = ""
+        if "section-" in self.task_track:
+            section = self.task_track.split("section-")[-1][:1].lower()
+
+        pages_to_render = [TERRAIN_KEY_PAGE]
+        if section and section in MAP_SECTION_PAGES:
+            pages_to_render.append(MAP_SECTION_PAGES[section])
+
+        page_args = " ".join(
+            f"-f {p} -l {p}" for p in pages_to_render
+        )
+        render_cmd = (
+            f"mkdir -p /tmp/map-sources && cd /tmp/map-sources && "
+            f"curl -sL --max-time 300 -o s1.pdf {shlex.quote(S1_PDF_URL)} && "
+            f"for p in {(' '.join(str(p) for p in pages_to_render))}; do "
+            f"pdftoppm -png -r 150 -f $p -l $p s1.pdf page-$p; "
+            f"done && "
+            f"cp /tmp/map-sources/page-*.png /repo/.cache/map-sources/ 2>/dev/null || "
+            f"(mkdir -p /repo/.cache/map-sources && cp /tmp/map-sources/page-*.png /repo/.cache/map-sources/) && "
+            f"echo 'Map sources pre-rendered:' && ls -la /repo/.cache/map-sources/"
+        )
+        result = await ctx.sandbox.execute(render_cmd, timeout_seconds=600)
+        if result.exit_code != 0:
+            # Non-fatal: the worker can still download sources itself
+            pass
 
     async def on_destroy(self, ctx: agents.SandboxCallbackContext) -> None:
         status = await ctx.sandbox.execute(
@@ -106,7 +178,7 @@ class SandboxAgentRunner:
                 guardrails=[WorkerMemoryGuardrail()],
                 environment=agents.MistralSandbox(
                     hooks=[
-                        _SeedHook(base64.b64encode(tarball).decode(), str(output_path)),
+                        _SeedHook(base64.b64encode(tarball).decode(), str(output_path), task.track),
                         agents.pattern.sandbox_hook.GitIdentity(
                             name="cna-orchestrator",
                             email="cna-orchestrator@users.noreply.github.com",
