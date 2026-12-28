@@ -393,9 +393,10 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     for src in leaf_src_files:
         base = src.replace("src/", "").replace(".ts", "")
         name = base.split("/")[-1]
-        # Sharded files: map-terrain/section-*.ts → map-terrain.test.ts
+        # Sharded files: map-terrain/section-*.ts → map-terrain/section-*.test.ts
         if "/map-terrain/section-" in src:
-            name = "map-terrain"
+            section = src.split("/section-")[-1].replace(".ts", "")
+            name = f"section-{section}"
         has_test = any(name in t for t in test_files)
         if not has_test:
             issues.append(f"{src} changed without matching test file")
