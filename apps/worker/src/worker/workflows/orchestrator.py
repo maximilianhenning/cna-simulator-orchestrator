@@ -122,23 +122,24 @@ async def check_retry_limits(task_numbers: list[int]) -> list[int]:
 
 @workflows.activity()
 async def cleanup_stale_branches() -> list[str]:
-    """Delete cna/* branches whose PRs are merged or closed."""
+    """Delete cna/* and vibe/* branches whose PRs are merged or closed."""
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
     notes: list[str] = []
-    branches = await client.list_branches(prefix="cna/")
     open_prs = await client.list_open_prs()
     open_branch_names = {pr["head"] for pr in open_prs}
 
-    for branch in branches:
-        if branch in open_branch_names:
-            continue
-        try:
-            await client.delete_branch(branch)
-            notes.append(f"Deleted stale branch: {branch}")
-        except Exception as e:
-            notes.append(f"Failed to delete {branch}: {e}")
+    for prefix in ("cna/", "vibe/"):
+        branches = await client.list_branches(prefix=prefix)
+        for branch in branches:
+            if branch in open_branch_names:
+                continue
+            try:
+                await client.delete_branch(branch)
+                notes.append(f"Deleted stale branch: {branch}")
+            except Exception as e:
+                notes.append(f"Failed to delete {branch}: {e}")
     return notes
 
 

@@ -1,8 +1,11 @@
-"""Task decomposition workflow: reads progress docs, detects gaps, files issues.
+"""Issue issuer: files new issues for detected gaps and checks board hygiene.
 
-Deterministic and rule-based — no LLM judgment. Only creates issues for gaps
-that are explicitly quantified in the progress docs and not already on the board.
-Uses the `auto-decomposed` label to track what it has filed and avoid duplicates.
+Deterministic and rule-based — no LLM judgment. Two responsibilities:
+1. Gap detection: creates issues for gaps explicitly quantified in progress
+   docs and not already on the board. Uses the `auto-decomposed` label to
+   track what it has filed and avoid duplicates.
+2. Board hygiene: detects issues with missing status labels and body-only
+   dependencies that are invisible on the GitHub board view.
 """
 
 import re
@@ -17,13 +20,14 @@ from worker.cna.models import Task
 AUTO_LABEL = "auto-decomposed"
 
 
-class DecomposeInput(BaseModel):
+class IssuerInput(BaseModel):
     dry_run: bool = True
 
 
-class DecomposeOutput(BaseModel):
+class IssuerOutput(BaseModel):
     gaps_found: int
     filed: list[dict]
+    hygiene_issues: list[str]
     notes: list[str]
 
 
@@ -351,26 +355,75 @@ Implement {gap['rule_area']} per the rules coverage matrix.
     return filed
 
 
-@workflows.workflow.define(name="cna-decompose")
-class CnaDecomposeWorkflow:
+@workflows.activity()
+async def check_board_hygiene() -> list[str]:
+    """Detect board hygiene issues: missing status labels and body-only deps."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    issues: list[str] = []
+
+    all_issues = await client.list_all_open_issues()
+
+    for raw in all_issues:
+        number = raw["number"]
+        title = raw["title"]
+        labels = raw["labels"]
+        body = raw["body"]
+
+        has_track = any(l.startswith("track/") for l in labels)
+        has_status = any(l.startswith("status/") for l in labels)
+
+        # Check 1: track label without status label
+        if has_track and not has_status:
+            issues.append(
+                f"#{number} '{title}': has track/ label but no status/ label — unclaimable"
+            )
+
+        # Check 2: body depends-on without matching label
+        body_deps = re.findall(r"depends-on:\s*#(\d+)", body)
+        label_deps = {
+            l.split("/")[1] for l in labels if l.startswith("depends/")
+        }
+        for dep in body_deps:
+            if dep not in label_deps:
+                issues.append(
+                    f"#{number} '{title}': body depends-on: #{dep} "
+                    f"but no depends/{dep} label — invisible on board"
+                )
+
+    return issues
+
+
+@workflows.workflow.define(name="cna-issuer")
+class CnaIssuerWorkflow:
     @workflows.workflow.entrypoint
-    async def run(self, input: DecomposeInput) -> DecomposeOutput:
+    async def run(self, input: IssuerInput) -> IssuerOutput:
+        hygiene_issues = await check_board_hygiene()
         data = await fetch_board_and_docs()
         gaps = await detect_gaps(data)
 
+        notes = [
+            f"dry_run={input.dry_run}",
+            f"Detected {len(gaps)} gaps from progress docs",
+        ]
+        if hygiene_issues:
+            notes.append(f"Board hygiene: {len(hygiene_issues)} issues found")
+            for issue in hygiene_issues:
+                notes.append(f"  hygiene: {issue}")
+
         if not gaps:
-            return DecomposeOutput(
+            return IssuerOutput(
                 gaps_found=0,
                 filed=[],
-                notes=["No gaps detected — board covers all quantified work"],
+                hygiene_issues=hygiene_issues,
+                notes=notes + ["No gaps detected — board covers all quantified work"],
             )
 
         filed = await file_gap_issues(gaps, input.dry_run)
-        return DecomposeOutput(
+        return IssuerOutput(
             gaps_found=len(gaps),
             filed=filed,
-            notes=[
-                f"dry_run={input.dry_run}",
-                f"Detected {len(gaps)} gaps from progress docs",
-            ],
+            hygiene_issues=hygiene_issues,
+            notes=notes,
         )

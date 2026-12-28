@@ -51,6 +51,24 @@ class GitHubClient:
             raise GitHubError(response.status_code, response.text[:500])
         return response
 
+    async def list_all_open_issues(self) -> list[dict]:
+        """List all open issues (not PRs), including those without track labels."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/issues",
+            params={"state": "open", "per_page": 200},
+        )
+        return [
+            {
+                "number": raw["number"],
+                "title": raw.get("title", ""),
+                "body": raw.get("body") or "",
+                "labels": [l["name"] for l in raw.get("labels", [])],
+            }
+            for raw in response.json()
+            if "pull_request" not in raw
+        ]
+
     async def list_open_tasks(self) -> list[Task]:
         response = await self._request(
             "GET", f"/repos/{self.repo}/issues", params={"state": "open", "per_page": 100}
