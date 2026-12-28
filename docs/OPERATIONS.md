@@ -14,8 +14,6 @@ GitHub (cna-simulator)          Mistral Studio              GitHub (cna-simulato
 │                  │◀──labels──│                  │◀─merge─│                  │
 │ Progress docs    │──read────▶│ cna-decompose    │──issues─▶│ New issues       │
 │                  │           │ (daily 06:00)    │        │                  │
-│                  │◀──digest──│ cna-digest       │        │                  │
-│                  │  (6h)     │ (every 6 hours)  │        │                  │
 └──────────────────┘           └──────────────────┘        └──────────────────┘
 ```
 
@@ -111,37 +109,23 @@ create_workflow_schedule(
     workflow_identifier="cna-orchestrator",
     deployment_name="cna-orchestrator-worker",
     schedule={
-        "input": {"dry_run": False, "max_workers": 2, "max_wait_minutes": 60},
+        "input": {"dry_run": False, "max_workers": 2, "max_wait_minutes": 15},
         "intervals": [{"every": "PT30M"}],
         "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 
-# cna-digest: every 6 hours
-create_workflow_schedule(
-    workflow_identifier="cna-digest",
-    deployment_name="cna-orchestrator-worker",
-    schedule={
-        "input": {},
-        "intervals": [{"every": "PT6H"}],
-        "policy": {"overlap": 1, "pause_on_failure": False},
-    },
-)
-
-# cna-decompose: daily at 06:00 UTC, dry-run first
+# cna-decompose: daily at 06:00 UTC
 create_workflow_schedule(
     workflow_identifier="cna-decompose",
     deployment_name="cna-orchestrator-worker",
     schedule={
-        "input": {"dry_run": True},
+        "input": {"dry_run": False},
         "cron_expressions": ["0 6 * * *"],
         "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 ```
-
-After confirming the decompose dry-run produces sensible output, update its
-schedule to `{"dry_run": False}` to enable automatic issue filing.
 
 ## Monitoring
 
@@ -160,12 +144,6 @@ list_executions(workflow_identifier="cna-orchestrator", limit=10)
 ```python
 list_workflow_schedules()
 ```
-
-### Board digest
-
-The `cna-digest` workflow posts a summary to a GitHub issue titled
-"Orchestrator board digest" every 6 hours. Check that issue for status
-without querying GitHub directly.
 
 ## Disaster recovery
 

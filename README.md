@@ -129,7 +129,6 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
   schedule recovery, secret management, and disaster recovery instructions
 - **Schedules:**
   - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=2`
-  - `cna-digest`: every 6 hours (board status summary)
   - `cna-decompose`: daily 06:00 UTC (gap detection from progress docs)
 - **Pilot result:** Issue #38 → PR #93 merged successfully (2026-12-27).
   Agent worked 42 minutes, transcribed Commonwealth characteristics chart,
@@ -137,9 +136,6 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 
 ## Additional workflows
 
-- **`cna-digest`** (`workflows/digest.py`): posts board status summaries to a
-  dedicated GitHub issue every 6 hours. Reports claimable tasks, in-flight work,
-  blocked issues, open PRs, and weekly closes.
 - **`cna-decompose`** (`workflows/decompose.py`): reads progress docs
   (`progress.md`, `mechanics-progress.md`, `rules-coverage.md`), detects
   quantified gaps not yet on the issue board, and files properly-labeled issues.
