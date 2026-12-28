@@ -10,10 +10,21 @@ from datetime import datetime, timezone
 
 import mistralai.workflows as workflows
 from mistralai.workflows import workflow
+from pydantic import BaseModel
 
 from worker.cna.models import Task
 
 AUTO_LABEL = "auto-decomposed"
+
+
+class DecomposeInput(BaseModel):
+    dry_run: bool = True
+
+
+class DecomposeOutput(BaseModel):
+    gaps_found: int
+    filed: list[dict]
+    notes: list[str]
 
 
 @workflows.activity()
@@ -227,25 +238,23 @@ Implement {gap['rule_area']} per the rules coverage matrix.
 @workflows.workflow.define(name="cna-decompose")
 class CnaDecomposeWorkflow:
     @workflows.workflow.entrypoint
-    async def run(self, input: dict | None = None) -> dict:
-        dry_run = (input or {}).get("dry_run", True)
-
+    async def run(self, input: DecomposeInput) -> DecomposeOutput:
         data = await fetch_board_and_docs()
         gaps = await detect_gaps(data)
 
         if not gaps:
-            return {
-                "gaps_found": 0,
-                "filed": [],
-                "notes": ["No gaps detected — board covers all quantified work"],
-            }
+            return DecomposeOutput(
+                gaps_found=0,
+                filed=[],
+                notes=["No gaps detected — board covers all quantified work"],
+            )
 
-        filed = await file_gap_issues(gaps, dry_run)
-        return {
-            "gaps_found": len(gaps),
-            "filed": filed,
-            "notes": [
-                f"dry_run={dry_run}",
+        filed = await file_gap_issues(gaps, input.dry_run)
+        return DecomposeOutput(
+            gaps_found=len(gaps),
+            filed=filed,
+            notes=[
+                f"dry_run={input.dry_run}",
                 f"Detected {len(gaps)} gaps from progress docs",
             ],
-        }
+        )

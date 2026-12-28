@@ -324,9 +324,16 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     src_files = {f["filename"] for f in files if f["filename"].startswith("src/")}
     test_files = {f["filename"] for f in files if f["filename"].startswith("test/")}
     for src in src_files:
+        if src.endswith("index.ts"):
+            continue
         base = src.replace("src/", "").replace(".ts", "")
-        has_test = any(base.split("/")[-1] in t for t in test_files)
-        if not has_test and not src.endswith("index.ts"):
+        name = base.split("/")[-1]
+        # Sharded files: map-terrain/section-*.ts → map-terrain.test.ts
+        if "/map-terrain/section-" in src:
+            name = "map-terrain"
+        # Charts: charts/foo.ts → charts/foo.test.ts (already works via name match)
+        has_test = any(name in t for t in test_files)
+        if not has_test:
             issues.append(f"{src} changed without matching test file")
 
     if issues:
