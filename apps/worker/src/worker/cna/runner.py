@@ -149,8 +149,11 @@ class SandboxAgentRunner:
         self.github = github
         self.model = model
 
-    async def run(self, task: Task, prompt: str) -> WorkerChanges:
-        tarball = await self.github.fetch_tarball("main")
+    async def run(self, task: Task, prompt: str, resume_ref: str | None = None) -> WorkerChanges:
+        # When resuming from a previous attempt, seed from the PR branch so
+        # previous work is already applied. Git status will only show new changes.
+        ref = resume_ref or "main"
+        tarball = await self.github.fetch_tarball(ref)
         with TemporaryDirectory(prefix="cna-worker-") as directory:
             output_path = Path(directory) / "changes.json"
             agent = agents.Agent(

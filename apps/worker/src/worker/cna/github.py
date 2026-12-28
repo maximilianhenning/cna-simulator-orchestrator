@@ -198,6 +198,33 @@ class GitHubClient:
         rows = response.json()
         return rows[0] if rows else None
 
+    async def find_open_pr_for_issue(self, issue_number: int) -> dict | None:
+        """Find an open PR that references an issue via 'Closes #N' in its body."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/pulls",
+            params={"state": "open", "per_page": 100},
+        )
+        import re
+        for raw in response.json():
+            body = raw.get("body") or ""
+            if re.search(rf"[Cc]loses\s+#{issue_number}\b", body):
+                return raw
+        return None
+
+    async def fetch_pr_changes(self, pr_number: int) -> dict:
+        """Fetch the changed files and metadata for a PR, for resume context."""
+        pr = await self.get_pr(pr_number)
+        files = await self.get_pr_files(pr_number)
+        return {
+            "pr_number": pr_number,
+            "branch": pr["head"]["ref"],
+            "title": pr.get("title", ""),
+            "body": pr.get("body") or "",
+            "files": [f["filename"] for f in files],
+            "head_sha": pr["head"]["sha"],
+        }
+
     async def create_pr(self, branch: str, title: str, body: str) -> dict:
         response = await self._request(
             "POST",

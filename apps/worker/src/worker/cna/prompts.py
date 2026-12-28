@@ -164,7 +164,37 @@ You are implementing game rules from the CNA rulebook into the TypeScript engine
 """
 
 
-def build_worker_prompt(task: Task, ownership_doc: str) -> str:
+RESUME_WORKFLOW = """
+## Resuming previous work (this is a continuation)
+
+A previous worker session already worked on this task. The repository you are
+seeded with already contains their changes (you are on the PR branch, not main).
+
+Previous attempt changed these files:
+{previous_files}
+
+Previous PR body:
+{previous_body}
+
+**Your job**: Continue from where the previous worker left off. Do NOT redo
+completed work. Read the existing changes, understand what was done, and:
+1. Verify the previous work is correct (run tests, check for issues)
+2. Complete any remaining work from the acceptance criteria
+3. Fix any problems you find in the previous work
+4. If the previous work is complete and correct, say so and finish — do not
+   make unnecessary changes just to appear busy.
+
+**Checkpoint discipline**: Commit your work in logically complete units as you
+go. If your session times out, the next worker will resume from your commits.
+Never leave the repository in a broken intermediate state.
+"""
+
+
+def build_worker_prompt(
+    task: Task,
+    ownership_doc: str,
+    previous_work: dict | None = None,
+) -> str:
     prompt = STANDING_RULES.format(
         number=task.number,
         title=task.title,
@@ -179,6 +209,14 @@ def build_worker_prompt(task: Task, ownership_doc: str) -> str:
         prompt += DATA_WORKFLOW
     elif task.track.startswith("mechanics"):
         prompt += MECHANICS_WORKFLOW
+
+    if previous_work is not None:
+        resume_section = RESUME_WORKFLOW.format(
+            previous_files="\n".join(f"- {f}" for f in previous_work.get("files", [])),
+            previous_body=previous_work.get("body", "(no body)")[:2000],
+        )
+        prompt += resume_section
+
     return prompt
 
 

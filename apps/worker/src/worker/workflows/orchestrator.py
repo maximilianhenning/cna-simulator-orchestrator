@@ -215,14 +215,14 @@ async def escalate_task(task_number: int, reason: str) -> None:
 @workflows.activity(
     start_to_close_timeout=timedelta(minutes=120), retry_policy_max_attempts=1
 )
-async def run_agent(task: Task, prompt: str) -> WorkerChanges:
+async def run_agent(task: Task, prompt: str, resume_ref: str | None = None) -> WorkerChanges:
     from worker.cna.github import GitHubClient
     from worker.cna.runner import SandboxAgentRunner
 
     runner = SandboxAgentRunner(
         GitHubClient.from_env(), model=os.environ.get("CNA_WORKER_MODEL", "mistral-large-4")
     )
-    return await runner.run(task, prompt)
+    return await runner.run(task, prompt, resume_ref=resume_ref)
 
 
 @workflows.activity()
@@ -272,6 +272,18 @@ async def open_task_pr(task: Task, branch: str, changes: WorkerChanges) -> Worke
         pr_url=pr["html_url"],
         summary=changes.summary,
     )
+
+
+@workflows.activity()
+async def check_resume(task: Task) -> dict | None:
+    """Check for an existing open PR for this task. Returns previous work context or None."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    existing = await client.find_open_pr_for_issue(task.number)
+    if existing is None:
+        return None
+    return await client.fetch_pr_changes(existing["number"])
 
 
 @workflows.activity()
@@ -432,8 +444,14 @@ class CnaOrchestratorWorkflow:
         await mark_claimed([task.number for task in claimed])
 
         async def process(task: Task) -> tuple[WorkerResult, MergeOutcome]:
-            prompt = build_worker_prompt(task, snapshot.ownership_doc)
-            changes = await run_agent(task, prompt)
+            # Check for previous work from a prior attempt (checkpoint-resume).
+            # If found, seed the worker from the PR branch so previous changes
+            # are already applied, and include resume context in the prompt.
+            previous_work = await check_resume(task)
+            resume_ref = previous_work["branch"] if previous_work else None
+
+            prompt = build_worker_prompt(task, snapshot.ownership_doc, previous_work)
+            changes = await run_agent(task, prompt, resume_ref=resume_ref)
             branch = await create_task_branch(task)
             await publish_files(task, branch, changes)
             result = await open_task_pr(task, branch, changes)
