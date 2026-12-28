@@ -40,15 +40,119 @@ async def fetch_board(fixture: str | None) -> BoardSnapshot:
 
 
 @workflows.activity()
+async def reconcile_labels() -> list[str]:
+    """Fix orphaned or contradictory labels left by prior runs.
+
+    - Closed issues with status/in-flight: remove the label.
+    - Open issues with both status/ready and status/in-flight: keep in-flight
+      only if an open PR references the issue, otherwise restore ready.
+    - Open issues with status/in-flight but no open PR: restore ready.
+    """
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    notes: list[str] = []
+    in_flight = await client.list_issues_with_label("status/in-flight")
+    open_prs = await client.list_open_prs()
+    pr_issue_numbers: set[int] = set()
+    for pr in open_prs:
+        pr_body = ""
+        try:
+            raw = (
+                await client._request(
+                    "GET", f"/repos/{client.repo}/pulls/{pr['number']}"
+                )
+            ).json()
+            pr_body = raw.get("body") or ""
+        except Exception:
+            pass
+        import re
+
+        for match in re.findall(r"[Cc]loses\s+#(\d+)", pr_body):
+            pr_issue_numbers.add(int(match))
+
+    for issue in in_flight:
+        number = issue["number"]
+        labels = issue["labels"]
+        if issue["is_pr"]:
+            continue
+        if issue["state"] == "closed":
+            await client.remove_label(number, "status/in-flight")
+            notes.append(f"#{number}: removed status/in-flight from closed issue")
+            continue
+        has_ready = "status/ready" in labels
+        has_open_pr = number in pr_issue_numbers
+        if has_open_pr:
+            if has_ready:
+                await client.remove_label(number, "status/ready")
+                notes.append(f"#{number}: removed contradictory status/ready (PR open)")
+        else:
+            await client.remove_label(number, "status/in-flight")
+            if not has_ready:
+                await client.add_label(number, "status/ready")
+            notes.append(f"#{number}: orphaned in-flight, restored status/ready")
+    return notes
+
+
+@workflows.activity()
 async def mark_claimed(task_numbers: list[int]) -> None:
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
     for number in task_numbers:
+        await client.remove_label(number, "status/ready")
         await client.add_label(number, "status/in-flight")
         await client.comment_issue(
             number, "Claimed by cna-orchestrator. Worker session started."
         )
+
+
+@workflows.activity()
+async def release_task(task_number: int, reason: str) -> None:
+    """Return a task to status/ready after a retryable failure."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    try:
+        await client.remove_label(task_number, "status/in-flight")
+    except Exception:
+        pass
+    try:
+        await client.add_label(task_number, "status/ready")
+    except Exception:
+        pass
+    await client.comment_issue(
+        task_number,
+        f"Released by orchestrator: {reason}\n\nReturned to status/ready for retry.",
+    )
+
+
+@workflows.activity()
+async def complete_task(task_number: int) -> None:
+    """Clean up labels after a successful merge. Issue is closed by Closes #n."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    try:
+        await client.remove_label(task_number, "status/in-flight")
+    except Exception:
+        pass
+
+
+@workflows.activity()
+async def escalate_task(task_number: int, reason: str) -> None:
+    """Mark a task as needing human attention. Keeps in-flight, adds needs-human."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    try:
+        await client.add_label(task_number, "needs-human")
+    except Exception:
+        pass
+    await client.comment_issue(
+        task_number,
+        f"Escalated by orchestrator: {reason}\n\nAdded needs-human label.",
+    )
 
 
 @workflows.activity(
@@ -128,6 +232,14 @@ async def merge_pr(pr_number: int, expected_head_sha: str) -> MergeOutcome:
 
 
 @workflows.activity()
+async def close_pr_with_comment(pr_number: int, comment: str) -> None:
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    await client.close_pr(pr_number, comment)
+
+
+@workflows.activity()
 async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     """Deterministic quality checks before merge. Catches what CI cannot."""
     from worker.cna.github import GitHubClient
@@ -183,10 +295,44 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     return MergeOutcome(pr_number=pr_number, merged=True, reason="pre-merge review passed")
 
 
+RETRYABLE_REASONS = {
+    "checks failing or absent",
+    "merge conflict",
+    "pr state is closed",
+}
+ESCALATION_REASONS = {
+    "human review required",
+}
+
+
+def _classify_failure(reason: str) -> str:
+    """Classify a merge failure reason into an action category."""
+    if reason.startswith("pre-merge review:"):
+        return "escalate"
+    if reason.startswith("files outside track ownership:"):
+        return "release"
+    if reason.startswith("merge refused:"):
+        return "release"
+    if reason in RETRYABLE_REASONS:
+        return "release"
+    if reason in ESCALATION_REASONS:
+        return "escalate"
+    if reason == "checks pending":
+        return "release"
+    return "release"
+
+
 @workflows.workflow.define(name="cna-orchestrator")
 class CnaOrchestratorWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: OrchestratorInput) -> OrchestratorOutput:
+        workflow_deadline = workflow.now() + timedelta(hours=2)
+
+        if not input.dry_run and input.fixture is None:
+            reconcile_notes = await reconcile_labels()
+        else:
+            reconcile_notes = []
+
         snapshot = await fetch_board(input.fixture)
         claimed, deferred = claim_tasks(
             snapshot.tasks, snapshot.closed_issue_numbers, input.max_workers
@@ -209,6 +355,7 @@ class CnaOrchestratorWorkflow:
         output = OrchestratorOutput(
             claimed=[task.number for task in claimed], deferred=deferred
         )
+        output.notes.extend(reconcile_notes)
         if input.dry_run or input.fixture is not None:
             output.notes.append(
                 "dry run: no labels, sandboxes, branches, or merges were touched"
@@ -225,42 +372,68 @@ class CnaOrchestratorWorkflow:
             await publish_files(task, branch, changes)
             result = await open_task_pr(task, branch, changes)
             if result.pr_number is None:
+                await release_task(task.number, "no pull request created")
                 return result, MergeOutcome(
                     pr_number=0, merged=False, reason="no pull request"
                 )
             deadline = workflow.now() + timedelta(minutes=input.max_wait_minutes)
             while True:
+                if workflow.now() > workflow_deadline:
+                    await release_task(task.number, "workflow deadline exceeded")
+                    return result, MergeOutcome(
+                        pr_number=result.pr_number,
+                        merged=False,
+                        reason="workflow deadline exceeded",
+                    )
                 view = await fetch_pr_status(result.pr_number)
                 decision = evaluate_merge(view, task.track, snapshot.ownership)
                 if decision.approved:
                     review = await pre_merge_review(result.pr_number, task)
                     if not review.merged:
+                        await escalate_task(task.number, review.reason)
                         return result, review
                     outcome = await merge_pr(result.pr_number, view.head_sha)
+                    if outcome.merged:
+                        await complete_task(task.number)
+                    else:
+                        action = _classify_failure(outcome.reason)
+                        if action == "escalate":
+                            await escalate_task(task.number, outcome.reason)
+                        else:
+                            await release_task(task.number, outcome.reason)
                     return result, outcome
+                if decision.reason == "merge conflict":
+                    await close_pr_with_comment(
+                        result.pr_number,
+                        f"Closing: PR has merge conflicts with main. "
+                        f"Issue #{task.number} returned to status/ready for a fresh attempt.",
+                    )
+                    await release_task(task.number, "merge conflict — PR closed")
+                    return result, MergeOutcome(
+                        pr_number=result.pr_number,
+                        merged=False,
+                        reason="merge conflict — PR closed, issue released",
+                    )
                 if decision.reason == "checks pending" and workflow.now() < deadline:
                     await workflow.sleep(timedelta(seconds=30))
                     continue
+                action = _classify_failure(decision.reason)
+                if action == "escalate":
+                    await escalate_task(task.number, decision.reason)
+                else:
+                    await release_task(task.number, decision.reason)
                 return result, MergeOutcome(
                     pr_number=result.pr_number, merged=False, reason=decision.reason
                 )
 
         async def process_safe(task: Task) -> tuple[WorkerResult, MergeOutcome]:
-            """Wrapper that catches failures and unclaims the task for retry."""
+            """Wrapper that catches failures and releases the task for retry."""
             try:
                 return await process(task)
             except Exception as error:
-                from worker.cna.github import GitHubClient
-
-                client = GitHubClient.from_env()
                 reason = f"worker failed: {type(error).__name__}: {str(error)[:300]}"
                 try:
-                    await client.remove_label(task.number, "status/in-flight")
-                    await client.comment_issue(
-                        task.number,
-                        f"Orchestrator run failed: {reason}\n\n"
-                        "Issue returned to status/ready for retry on the next run.",
-                    )
+                    await release_task(task.number, reason)
                 except Exception:
                     pass
                 return WorkerResult(

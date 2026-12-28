@@ -44,6 +44,7 @@ class PrView(BaseModel):
     head_sha: str
     checks_passing: bool
     checks_pending: bool
+    mergeable: str = "UNKNOWN"
     labels: list[str]
     files: list[str]
 
@@ -63,7 +64,7 @@ class OrchestratorInput(BaseModel):
     dry_run: bool = True
     fixture: str | None = None
     max_workers: int = 2
-    max_wait_minutes: int = 45
+    max_wait_minutes: int = 15
     retry_issue: int | None = None
 
 

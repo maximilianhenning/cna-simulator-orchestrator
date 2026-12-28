@@ -1,6 +1,7 @@
 from .models import MergeDecision, PrView
 
 HOLD_LABELS = {"needs-human", "status/blocked"}
+CONFLICT_STATES = {"CONFLICTING", "DIRTY"}
 
 
 def _is_owned(path: str, prefixes: list[str]) -> bool:
@@ -16,6 +17,8 @@ def evaluate_merge(
         return MergeDecision(approved=False, reason="already merged")
     if pr.state != "open":
         return MergeDecision(approved=False, reason=f"pr state is {pr.state}")
+    if pr.mergeable in CONFLICT_STATES:
+        return MergeDecision(approved=False, reason="merge conflict")
     if any(label in HOLD_LABELS for label in pr.labels):
         return MergeDecision(approved=False, reason="human review required")
     if pr.checks_pending:

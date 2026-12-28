@@ -238,9 +238,35 @@ class GitHubClient:
             head_sha=head_sha,
             checks_passing=passing,
             checks_pending=pending,
+            mergeable=pr.get("mergeable_state", "UNKNOWN"),
             labels=[label["name"] for label in pr.get("labels", [])],
             files=[raw["filename"] for raw in files],
         )
+
+    async def close_pr(self, number: int, comment: str) -> None:
+        await self.comment_issue(number, comment)
+        await self._request(
+            "PATCH",
+            f"/repos/{self.repo}/pulls/{number}",
+            json={"state": "closed"},
+        )
+
+    async def list_issues_with_label(self, label: str, state: str = "all") -> list[dict]:
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/issues",
+            params={"state": state, "labels": label, "per_page": 100},
+        )
+        return [
+            {
+                "number": raw["number"],
+                "state": raw["state"],
+                "title": raw.get("title", ""),
+                "labels": [l["name"] for l in raw.get("labels", [])],
+                "is_pr": "pull_request" in raw,
+            }
+            for raw in response.json()
+        ]
 
     async def merge_pr(self, number: int, expected_head_sha: str) -> MergeOutcome:
         pr = (
