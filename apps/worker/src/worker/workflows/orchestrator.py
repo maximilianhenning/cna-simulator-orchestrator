@@ -442,6 +442,14 @@ class CnaOrchestratorWorkflow:
                 return result, MergeOutcome(
                     pr_number=0, merged=False, reason="no pull request"
                 )
+            # Run pre-merge review immediately — it checks PR body, file ownership,
+            # and test coverage, none of which depend on CI results. This runs
+            # while CI is still executing, parallelizing what was previously sequential.
+            review = await pre_merge_review(result.pr_number, task)
+            if not review.merged:
+                await escalate_task(task.number, review.reason)
+                return result, review
+
             deadline = workflow.now() + timedelta(minutes=input.max_wait_minutes)
             while True:
                 if workflow.now() > workflow_deadline:
@@ -454,10 +462,7 @@ class CnaOrchestratorWorkflow:
                 view = await fetch_pr_status(result.pr_number)
                 decision = evaluate_merge(view, task.track, snapshot.ownership)
                 if decision.approved:
-                    review = await pre_merge_review(result.pr_number, task)
-                    if not review.merged:
-                        await escalate_task(task.number, review.reason)
-                        return result, review
+                    # Pre-merge review already passed — merge directly.
                     outcome = await merge_pr(result.pr_number, view.head_sha)
                     if outcome.merged:
                         await complete_task(task.number)

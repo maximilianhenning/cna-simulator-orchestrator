@@ -164,13 +164,99 @@ def _detect_mechanics_gaps(data: dict) -> list[dict]:
     return gaps
 
 
+def _detect_data_gaps(data: dict) -> list[dict]:
+    """Find data/chart transcription gaps in rules-coverage.md.
+
+    Looks for table rows mentioning data files, charts, or CRTs that are
+    marked as pending/in-progress and have no open data issue covering them.
+    Returns gaps grouped by category for batch filing.
+    """
+    gaps = []
+    coverage_md = data["docs"].get("docs/rules-coverage.md", "")
+    open_tasks = data["tasks"]
+
+    # Keywords that indicate a data/chart transcription task
+    data_keywords = ["transcribe", "chart", "crt", "data ", "table"]
+
+    for line in coverage_md.split("\n"):
+        if not line.startswith("|"):
+            continue
+        line_lower = line.lower()
+        if not any(kw in line_lower for kw in data_keywords):
+            continue
+        # Skip rows that are fully implemented
+        if "not implemented" in line_lower:
+            continue  # These are mechanics gaps, handled elsewhere
+
+        columns = [c.strip() for c in line.split("|")]
+        if len(columns) < 3:
+            continue
+        rule_area = columns[1] if columns[0] == "" else columns[0]
+
+        # Categorize by chart type for batching
+        category = "general"
+        area_lower = rule_area.lower()
+        if "crt" in area_lower or "combat" in area_lower or "barrage" in area_lower or "anti-armor" in area_lower or "close assault" in area_lower:
+            category = "combat-crts"
+        elif "oa" in area_lower or "order of battle" in area_lower or "organization" in area_lower:
+            category = "oa-charts"
+        elif "counter" in area_lower or "characteristic" in area_lower:
+            category = "counter-charts"
+
+        # Check if an open data issue already covers this category
+        has_open = any(
+            "track/data" in t.get("labels", [])
+            and category.replace("-", " ") in t.get("title", "").lower()
+            for t in open_tasks
+        )
+        if has_open:
+            continue
+
+        gaps.append({
+            "type": "data",
+            "track": "data",
+            "category": category,
+            "title": f"Data: transcribe {category.replace('-', ' ')} charts",
+            "rule_area": rule_area,
+            "priority": "normal",
+        })
+
+    return gaps
+
+
+def _batch_gaps(gaps: list[dict]) -> list[dict]:
+    """Group related gaps into batched issues to reduce per-task overhead.
+
+    Data gaps in the same category are merged into a single issue.
+    Map and mechanics gaps are kept individual.
+    """
+    batched: dict[str, dict] = {}
+    result: list[dict] = []
+
+    for gap in gaps:
+        if gap["type"] == "data":
+            category = gap.get("category", "general")
+            key = f"data-{category}"
+            if key in batched:
+                # Merge: append rule area to existing batch
+                batched[key]["rule_area"] += f", {gap['rule_area']}"
+            else:
+                batched[key] = gap.copy()
+        else:
+            result.append(gap)
+
+    result.extend(batched.values())
+    return result
+
+
 @workflows.activity()
 async def detect_gaps(data: dict) -> list[dict]:
-    """Run all gap detectors and return combined results."""
+    """Run all gap detectors, batch related gaps, and return combined results."""
     gaps = []
     gaps.extend(_detect_map_gaps(data))
     gaps.extend(_detect_mechanics_gaps(data))
-    return gaps
+    gaps.extend(_detect_data_gaps(data))
+    return _batch_gaps(gaps)
 
 
 @workflows.activity()
@@ -215,6 +301,28 @@ Visually verify base terrain for Map {section}. Currently {gap['recorded']:,} re
 
 ## File ownership
 - Only edit: `src/scenario/map-terrain/section-{section.lower()}.ts`, `test/map-terrain.test.ts`, `docs/progress.md`
+
+---
+*Auto-filed by cna-decompose on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
+"""
+        elif gap["type"] == "data":
+            body = f"""## Scope
+Transcribe {gap.get('category', 'general').replace('-', ' ')} from source PDFs.
+Areas: {gap['rule_area']}
+
+## Method
+1. Pre-rendered chart pages (S1 PDF 96-111) are in `.cache/sources/`. Render additional pages as needed.
+2. Read charts at 150 DPI minimum. Cross-reference duplicate printings (S1 vs S6.x).
+3. Record values EXACTLY as printed, including footnote markers.
+4. Add records to the appropriate file in `src/scenario/` or `src/scenario/charts/`.
+5. Update count assertions in matching test files.
+
+## Acceptance criteria
+- [ ] Read `docs/AUTOMATION.md` and `docs/rules-coverage.md`
+- [ ] Transcribe all charts in scope with source attribution (PDF page, chart ID)
+- [ ] Update count assertions in test files
+- [ ] Run `npm test`, `npm run typecheck`, `npm run build` — all must pass
+- [ ] Update `docs/rules-coverage.md`
 
 ---
 *Auto-filed by cna-decompose on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*

@@ -26,7 +26,15 @@ Binding project rules:
   synthetic or partial runs as a valid campaign or balance evidence.
 - Stack: TypeScript on Node.js >= 22, zero runtime dependencies, node:test.
   Do not add dependencies without justification.
-- npm test, npm run typecheck and npm run build must pass before you finish.
+- **CI MUST pass before you finish. This is a hard requirement, not a suggestion.**
+  Before concluding your session, run ALL of these and confirm zero failures:
+  1. `rm -rf dist && npm ci` (clean install)
+  2. `npm test` (full test suite)
+  3. `npm run typecheck` (type checking)
+  4. `npm run build` (production build)
+  If ANY of these fail, fix the issue and re-run until all pass. Do not finish
+  your session with a red test suite — the PR will be rejected by CI and the
+  task will be retried, wasting another worker session.
 - When adding data records (terrain, charts, counters, OA rows), check for and
   update any tests that assert specific counts, totals, or set sizes. Tests like
   "base terrain counts match pilot + classifier-auto-accept sets" or "verification
@@ -34,6 +42,8 @@ Binding project rules:
   Search the test directory for the module you edited and update every count
   assertion to match your changes. Run npm test and fix every failure before
   finishing — a red test suite means your PR will be rejected by CI.
+- **Final self-check before finishing**: Run `npm test 2>&1 | tail -5` and verify
+  the output shows `# fail 0`. If it shows any failures, you are not done.
 - Stage files by explicit path. Never git add -A. Never commit .cache/, dist/,
   node_modules/ or coverage output.
 - Update docs/rules-coverage.md with case-level entries (source + PDF page, module,
