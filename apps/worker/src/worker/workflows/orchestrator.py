@@ -332,18 +332,28 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
             if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
                 issues.append(f"{path} lacks source attribution")
 
-    # Check 3: source file changes include test changes
+    # Check 3: source file changes include test changes.
+    # Integration files (module.ts, state.ts, types.ts, index.ts) are exempt from
+    # the 1:1 mapping — they wire things together and are tested indirectly through
+    # the leaf modules they compose. Requiring their test files to change on every
+    # PR creates noise without catching real gaps.
+    INTEGRATION_FILES = {"module.ts", "state.ts", "types.ts", "index.ts"}
     src_files = {f["filename"] for f in files if f["filename"].startswith("src/")}
     test_files = {f["filename"] for f in files if f["filename"].startswith("test/")}
-    for src in src_files:
-        if src.endswith("index.ts"):
-            continue
+    leaf_src_files = {
+        src for src in src_files
+        if src.split("/")[-1] not in INTEGRATION_FILES
+    }
+    # Overall: if any source changed, at least one test must change.
+    if src_files and not test_files:
+        issues.append("source files changed but no test files were updated")
+    # Per-leaf-module: each leaf source file needs its corresponding test file.
+    for src in leaf_src_files:
         base = src.replace("src/", "").replace(".ts", "")
         name = base.split("/")[-1]
         # Sharded files: map-terrain/section-*.ts → map-terrain.test.ts
         if "/map-terrain/section-" in src:
             name = "map-terrain"
-        # Charts: charts/foo.ts → charts/foo.test.ts (already works via name match)
         has_test = any(name in t for t in test_files)
         if not has_test:
             issues.append(f"{src} changed without matching test file")
