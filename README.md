@@ -91,11 +91,11 @@ mistral apps deploy         # creates managed deployment cna-orchestrator-worker
 Start a run from Studio (Workflows -> cna-orchestrator -> Start Workflow) or the API:
 
 ```json
-{"dry_run": true, "max_workers": 2}
+{"dry_run": true, "max_workers": 3}
 ```
 
 `dry_run` defaults to `true`: a dry run reports the claim plan and touches nothing.
-Real runs need `{"dry_run": false, "max_workers": 2}` and the prerequisites above.
+Real runs need `{"dry_run": false, "max_workers": 3}` and the prerequisites above.
 `fixture: "demo"` runs entirely on synthetic in-code data for testing; it never
 touches GitHub or sandboxes.
 
@@ -128,7 +128,7 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - **Operations guide:** [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — full deployment,
   schedule recovery, secret management, and disaster recovery instructions
 - **Schedules:**
-  - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=2`
+  - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=3`
   - `cna-decompose`: daily 06:00 UTC (gap detection from progress docs)
 - **Pilot result:** Issue #38 → PR #93 merged successfully (2026-12-27).
   Agent worked 42 minutes, transcribed Commonwealth characteristics chart,

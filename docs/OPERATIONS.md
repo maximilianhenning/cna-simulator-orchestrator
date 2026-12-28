@@ -109,7 +109,7 @@ create_workflow_schedule(
     workflow_identifier="cna-orchestrator",
     deployment_name="cna-orchestrator-worker",
     schedule={
-        "input": {"dry_run": False, "max_workers": 2, "max_wait_minutes": 15},
+        "input": {"dry_run": False, "max_workers": 3, "max_wait_minutes": 15},
         "intervals": [{"every": "PT30M"}],
         "policy": {"overlap": 1, "pause_on_failure": False},
     },
