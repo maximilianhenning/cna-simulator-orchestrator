@@ -206,6 +206,93 @@ class GitHubClient:
         )
         return response.json()
 
+    async def find_open_issue_by_title(self, title: str) -> dict | None:
+        """Find an open issue (not PR) by exact title. Searches all issues, not just tasks."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/issues",
+            params={"state": "open", "per_page": 100},
+        )
+        for raw in response.json():
+            if "pull_request" in raw:
+                continue
+            if raw.get("title") == title:
+                return {"number": raw["number"], "title": raw["title"]}
+        return None
+
+    async def get_issue(self, number: int) -> dict:
+        """Get a single issue by number."""
+        response = await self._request(
+            "GET", f"/repos/{self.repo}/issues/{number}"
+        )
+        return response.json()
+
+    async def get_pr(self, number: int) -> dict:
+        """Get a single PR by number."""
+        response = await self._request(
+            "GET", f"/repos/{self.repo}/pulls/{number}"
+        )
+        return response.json()
+
+    async def get_pr_files(self, number: int) -> list[dict]:
+        """Get the files changed in a PR."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/pulls/{number}/files",
+            params={"per_page": 100},
+        )
+        return response.json()
+
+    async def get_file_content(self, path: str, ref: str) -> str:
+        """Get the text content of a file at a specific ref."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/contents/{path}",
+            params={"ref": ref},
+        )
+        return base64.b64decode(response.json()["content"]).decode()
+
+    async def get_issue_comments(self, number: int) -> list[dict]:
+        """Get comments on an issue."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/issues/{number}/comments",
+            params={"per_page": 100},
+        )
+        return [
+            {"body": raw.get("body", ""), "user": raw.get("user", {}).get("login", "")}
+            for raw in response.json()
+        ]
+
+    async def replace_labels(self, number: int, labels: list[str]) -> None:
+        """Atomically replace all labels on an issue. Avoids race conditions."""
+        await self._request(
+            "PUT",
+            f"/repos/{self.repo}/issues/{number}/labels",
+            json={"labels": labels},
+        )
+
+    async def list_branches(self, prefix: str = "") -> list[str]:
+        """List branch names, optionally filtered by prefix."""
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/branches",
+            params={"per_page": 100},
+        )
+        names = [raw["name"] for raw in response.json()]
+        if prefix:
+            names = [n for n in names if n.startswith(prefix)]
+        return names
+
+    async def delete_branch(self, branch: str) -> None:
+        """Delete a branch."""
+        from urllib.parse import quote
+
+        await self._request(
+            "DELETE",
+            f"/repos/{self.repo}/git/refs/heads/{quote(branch, safe='')}",
+        )
+
     async def get_pr_view(self, number: int) -> PrView:
         pr = (
             await self._request("GET", f"/repos/{self.repo}/pulls/{number}")

@@ -58,11 +58,7 @@ async def reconcile_labels() -> list[str]:
     for pr in open_prs:
         pr_body = ""
         try:
-            raw = (
-                await client._request(
-                    "GET", f"/repos/{client.repo}/pulls/{pr['number']}"
-                )
-            ).json()
+            raw = await client.get_pr(pr["number"])
             pr_body = raw.get("body") or ""
         except Exception:
             pass
@@ -94,14 +90,72 @@ async def reconcile_labels() -> list[str]:
     return notes
 
 
+MAX_TASK_ATTEMPTS = 3
+
+
+@workflows.activity()
+async def check_retry_limits(task_numbers: list[int]) -> list[int]:
+    """Check which tasks have exceeded the max attempt count.
+
+    Returns task numbers that should be escalated to needs-human instead of claimed.
+    Counts prior 'Claimed by cna-orchestrator' comments as attempt markers.
+    """
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    exhausted: list[int] = []
+    for number in task_numbers:
+        comments = await client.get_issue_comments(number)
+        claim_count = sum(
+            1 for c in comments if "Claimed by cna-orchestrator" in c["body"]
+        )
+        if claim_count >= MAX_TASK_ATTEMPTS:
+            exhausted.append(number)
+            await client.add_label(number, "needs-human")
+            await client.comment_issue(
+                number,
+                f"Task has been attempted {claim_count} times without success. "
+                f"Added needs-human label — manual intervention required.",
+            )
+    return exhausted
+
+
+@workflows.activity()
+async def cleanup_stale_branches() -> list[str]:
+    """Delete cna/* branches whose PRs are merged or closed."""
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    notes: list[str] = []
+    branches = await client.list_branches(prefix="cna/")
+    open_prs = await client.list_open_prs()
+    open_branch_names = {pr["head"] for pr in open_prs}
+
+    for branch in branches:
+        if branch in open_branch_names:
+            continue
+        try:
+            await client.delete_branch(branch)
+            notes.append(f"Deleted stale branch: {branch}")
+        except Exception as e:
+            notes.append(f"Failed to delete {branch}: {e}")
+    return notes
+
+
 @workflows.activity()
 async def mark_claimed(task_numbers: list[int]) -> None:
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
     for number in task_numbers:
-        await client.remove_label(number, "status/ready")
-        await client.add_label(number, "status/in-flight")
+        issue = await client.get_issue(number)
+        current_labels = [l["name"] for l in issue.get("labels", [])]
+        new_labels = [
+            l for l in current_labels if l != "status/ready"
+        ]
+        if "status/in-flight" not in new_labels:
+            new_labels.append("status/in-flight")
+        await client.replace_labels(number, new_labels)
         await client.comment_issue(
             number, "Claimed by cna-orchestrator. Worker session started."
         )
@@ -114,11 +168,14 @@ async def release_task(task_number: int, reason: str) -> None:
 
     client = GitHubClient.from_env()
     try:
-        await client.remove_label(task_number, "status/in-flight")
-    except Exception:
-        pass
-    try:
-        await client.add_label(task_number, "status/ready")
+        issue = await client.get_issue(task_number)
+        current_labels = [l["name"] for l in issue.get("labels", [])]
+        new_labels = [
+            l for l in current_labels if l != "status/in-flight"
+        ]
+        if "status/ready" not in new_labels:
+            new_labels.append("status/ready")
+        await client.replace_labels(task_number, new_labels)
     except Exception:
         pass
     await client.comment_issue(
@@ -247,13 +304,9 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     client = GitHubClient.from_env()
     issues: list[str] = []
 
-    pr = (await client._request("GET", f"/repos/{client.repo}/pulls/{pr_number}")).json()
+    pr = await client.get_pr(pr_number)
     body = pr.get("body") or ""
-    files = (
-        await client._request(
-            "GET", f"/repos/{client.repo}/pulls/{pr_number}/files", params={"per_page": 100}
-        )
-    ).json()
+    files = await client.get_pr_files(pr_number)
 
     # Check 1: PR body references the issue
     if f"#{task.number}" not in body and f"Closes #{task.number}" not in body:
@@ -263,12 +316,7 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     for raw in files:
         path = raw["filename"]
         if path.startswith("src/scenario/") and path.endswith(".ts"):
-            content = (await client._request(
-                "GET", f"/repos/{client.repo}/contents/{path}",
-                params={"ref": pr["head"]["ref"]},
-            )).json()
-            import base64
-            text = base64.b64decode(content["content"]).decode()
+            text = await client.get_file_content(path, pr["head"]["ref"])
             if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
                 issues.append(f"{path} lacks source attribution")
 
@@ -330,6 +378,8 @@ class CnaOrchestratorWorkflow:
 
         if not input.dry_run and input.fixture is None:
             reconcile_notes = await reconcile_labels()
+            branch_notes = await cleanup_stale_branches()
+            reconcile_notes.extend(branch_notes)
         else:
             reconcile_notes = []
 
@@ -337,6 +387,15 @@ class CnaOrchestratorWorkflow:
         claimed, deferred = claim_tasks(
             snapshot.tasks, snapshot.closed_issue_numbers, input.max_workers
         )
+
+        if not input.dry_run and input.fixture is None and claimed:
+            exhausted = await check_retry_limits([t.number for t in claimed])
+            if exhausted:
+                claimed = [t for t in claimed if t.number not in exhausted]
+                deferred.extend(
+                    DeferredTask(number=n, reason="max attempts exceeded, needs-human")
+                    for n in exhausted
+                )
         if input.retry_issue is not None:
             if input.max_workers != 1:
                 raise ValueError("retry_issue requires max_workers=1")

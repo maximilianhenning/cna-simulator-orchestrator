@@ -19,7 +19,7 @@ Binding project rules:
 - Keep tool output bounded: redirect noisy commands to /tmp logs and read only
   their tails. Do not load full PDFs, image sets, node_modules, or cache trees
   into the session.
-- Existing rulings SI-001 through SI-014 in docs/source-issues.md are binding.
+- All existing rulings (SI-001 and later) in docs/source-issues.md are binding.
   New ambiguities: open an issue labeled needs-human with the evidence; do not
   decide them yourself. Never present project decisions as official errata.
 - No reduced scenarios, placeholder mechanics, or invented shortcuts. Never present

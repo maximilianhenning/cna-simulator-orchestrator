@@ -105,20 +105,17 @@ async def post_digest(data: dict) -> str:
 
     body = "\n".join(lines)
 
-    # Find or create the digest issue
-    tasks = await client.list_open_tasks()
-    digest_issue = next(
-        (t for t in tasks if t.title == DIGEST_ISSUE_TITLE),
-        None,
-    )
+    # Find or create the digest issue. The digest issue must NOT have track/*
+    # or status/ready labels — otherwise the orchestrator would claim it as a task.
+    digest_issue = await client.find_open_issue_by_title(DIGEST_ISSUE_TITLE)
     if digest_issue is None:
         number = await client.create_issue(
             DIGEST_ISSUE_TITLE,
             "Auto-updated by the orchestrator digest workflow. Do not close.",
-            ["track/mechanics", "status/ready"],
+            ["auto-digest"],
         )
     else:
-        number = digest_issue.number
+        number = digest_issue["number"]
 
     await client.comment_issue(number, body)
     return f"Posted digest to issue #{number}"

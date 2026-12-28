@@ -1,4 +1,5 @@
 import base64
+import os
 import shlex
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,16 @@ from .memory import WorkerMemoryGuardrail
 from .models import Task, WorkerChanges
 
 _UPLOAD_CHUNK_BYTES = 512 * 1024
+
+# MistralSandbox only supports Network.none() and Network.all() — not Network.allow().
+# Fine-grained host allowlisting requires BashkitSandbox or LocalDockerSandbox.
+# Set CNA_WORKER_NETWORK=none to disable network (requires pre-cached npm deps and sources).
+# Default is "all" since workers need npm ci and source PDF fetching.
+def _get_network() -> agents.Network:
+    mode = os.environ.get("CNA_WORKER_NETWORK", "all").lower()
+    if mode == "none":
+        return agents.Network.none()
+    return agents.Network.all()
 
 
 class WorkerRunner(Protocol):
@@ -102,7 +113,7 @@ class SandboxAgentRunner:
                         ),
                     ],
                     wait_ready_timeout_seconds=900,
-                    network=agents.Network.all(),
+                    network=_get_network(),
                 ),
             )
             result = await agent.run(f"Work on task #{task.number}: {task.title}\n\n{task.body}")
