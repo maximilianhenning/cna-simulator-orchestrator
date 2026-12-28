@@ -90,6 +90,70 @@ You are doing visual map terrain verification. Follow this proven workflow:
 """
 
 
+DATA_WORKFLOW = """
+## Data transcription workflow (binding for track/data tasks)
+
+You are transcribing chart/table data from source PDFs into TypeScript data files.
+
+1. **Source setup**: Pre-rendered chart pages (S1 PDF 96-111) are in `.cache/sources/`.
+   For pages outside this range, render them: `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
+   (Download S1 first if not already present: `curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`)
+
+2. **Reading charts**:
+   - Render at 150 DPI minimum — chart text is dense and lower resolutions lose detail.
+   - Cross-reference duplicate printings when available (S1 vs S6.x splits).
+   - Record values EXACTLY as printed, including footnote markers (**, †, etc.).
+   - If a value is ambiguous, preserve both readings in notes rather than guessing.
+
+3. **Recording**:
+   - Add records to the appropriate file in `src/scenario/` or `src/scenario/charts/`.
+   - Include source attribution: PDF page, chart/case identifier.
+   - Update count assertions in the matching test file.
+   - Run `npm test` — count-assertion tests will fail if you add records without updating them.
+
+4. **Quality bar**: Transcribe the complete chart, not a subset. If a chart is too large
+   for one session, transcribe what you can and note the remaining rows in the PR body.
+"""
+
+MECHANICS_WORKFLOW = """
+## Mechanics implementation workflow (binding for track/mechanics tasks)
+
+You are implementing game rules from the CNA rulebook into the TypeScript engine.
+
+1. **Rule reading strategy**:
+   - Read the specific rule cases cited in the issue body from S1 PDF.
+   - Render the relevant pages at 150 DPI: `pdftoppm -png -r 150 -f <page> -l <page>`
+   - Read the official examples attached to each case — they are binding test vectors.
+   - Check `docs/source-issues.md` for existing SI rulings that affect your task.
+
+2. **Implementation approach**:
+   - Start by writing tests that encode the official examples as golden test vectors.
+   - Then implement the minimum code to make those tests pass.
+   - Use the existing patterns in `src/engine/cna/` — study `cp-economy.ts`,
+     `breaking-off.ts`, and `continual-movement.ts` for reference.
+   - Every mechanic needs a rule ID (e.g., `cna.8.24`) linking code to source.
+
+3. **Test requirements**:
+   - Positive tests: official examples and normal cases.
+   - Negative tests: invalid inputs, illegal actions.
+   - Boundary tests: exact threshold values.
+   - Update existing test files when modifying existing modules — the pre-merge
+     review checks that changed source files have corresponding test changes.
+
+4. **Time management**:
+   - You have up to 2 hours. Budget ~30 min for rule reading, ~60 min for
+     implementation, ~30 min for tests and validation.
+   - If you cannot finish, commit what works and document the remaining work
+     in the PR body. Partial progress with clear handoff notes is valuable.
+
+5. **Pre-merge review awareness**:
+   - If you modify `src/engine/cna/*.ts`, you MUST also modify the corresponding
+     test file (e.g., `test/cna-module.test.ts`, `test/mechanics/breaking-off.test.ts`).
+   - Creating a new test file is fine, but existing test files for modified
+     modules must also be updated.
+"""
+
+
 def build_worker_prompt(task: Task, ownership_doc: str) -> str:
     prompt = STANDING_RULES.format(
         number=task.number,
@@ -101,6 +165,10 @@ def build_worker_prompt(task: Task, ownership_doc: str) -> str:
     )
     if task.track.startswith("map"):
         prompt += MAP_WORKFLOW
+    elif task.track.startswith("data"):
+        prompt += DATA_WORKFLOW
+    elif task.track.startswith("mechanics"):
+        prompt += MECHANICS_WORKFLOW
     return prompt
 
 

@@ -213,7 +213,7 @@ async def escalate_task(task_number: int, reason: str) -> None:
 
 
 @workflows.activity(
-    start_to_close_timeout=timedelta(minutes=90), retry_policy_max_attempts=1
+    start_to_close_timeout=timedelta(minutes=120), retry_policy_max_attempts=1
 )
 async def run_agent(task: Task, prompt: str) -> WorkerChanges:
     from worker.cna.github import GitHubClient
@@ -381,7 +381,7 @@ def _classify_failure(reason: str) -> str:
 class CnaOrchestratorWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: OrchestratorInput) -> OrchestratorOutput:
-        workflow_deadline = workflow.now() + timedelta(hours=2)
+        workflow_deadline = workflow.now() + timedelta(hours=3)
 
         if not input.dry_run and input.fixture is None:
             reconcile_notes = await reconcile_labels()

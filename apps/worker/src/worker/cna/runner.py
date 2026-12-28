@@ -14,46 +14,25 @@ from .models import Task, WorkerChanges
 
 _UPLOAD_CHUNK_BYTES = 512 * 1024
 
-# MistralSandbox only supports Network.none() and Network.all() — not Network.allow().
-# Fine-grained host allowlisting requires BashkitSandbox or LocalDockerSandbox.
-# Set CNA_WORKER_NETWORK=none to disable network (requires pre-cached npm deps and sources).
-# Default is "all" since workers need npm ci and source PDF fetching.
-def _get_network() -> agents.Network:
-    mode = os.environ.get("CNA_WORKER_NETWORK", "all").lower()
-    if mode == "none":
-        return agents.Network.none()
-    return agents.Network.all()
-
-
-class WorkerRunner(Protocol):
-    async def run(self, task: Task, prompt: str) -> WorkerChanges: ...
-
-
-import base64
-import os
-import shlex
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Protocol
-
-from mistralai import agents
-from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralCompletionConfig
-
-from .github import GitHubClient
-from .memory import WorkerMemoryGuardrail
-from .models import Task, WorkerChanges
-
-_UPLOAD_CHUNK_BYTES = 512 * 1024
-
-# Map section → S1 PDF page number (1-indexed). S1 contains all five map sections.
-MAP_SECTION_PAGES = {"a": 188, "b": 189, "c": 190, "d": 191, "e": 192}
-TERRAIN_KEY_PAGE = 188  # TERRAIN KEY is printed on the Map A page
+# S1 PDF: 192-page complete rulebook with all maps, charts, and rules.
 S1_PDF_URL = "https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf"
 
+# Map section → S1 PDF page number (1-indexed).
+MAP_SECTION_PAGES = {"a": 188, "b": 189, "c": 190, "d": 191, "e": 192}
+TERRAIN_KEY_PAGE = 188  # TERRAIN KEY is printed on the Map A page
+
+# Data task chart page ranges in S1 PDF (1-indexed, inclusive).
+# Common charts (CP costs, initiative, combat): 96-111
+# Commonwealth charts (OA, characteristics, production): 112-143
+# Axis charts (OA, characteristics, aircraft): 144-179
+DATA_CHART_PAGES = {
+    "common": list(range(96, 112)),       # CP costs, initiative, universal CRTs
+    "commonwealth": list(range(112, 144)), # Commonwealth OA and characteristics
+    "axis": list(range(144, 180)),         # Axis OA and characteristics
+}
+
 # MistralSandbox only supports Network.none() and Network.all() — not Network.allow().
-# Fine-grained host allowlisting requires BashkitSandbox or LocalDockerSandbox.
 # Set CNA_WORKER_NETWORK=none to disable network (requires pre-cached npm deps and sources).
-# Default is "all" since workers need npm ci and source PDF fetching.
 def _get_network() -> agents.Network:
     mode = os.environ.get("CNA_WORKER_NETWORK", "all").lower()
     if mode == "none":
@@ -96,39 +75,52 @@ class _SeedHook(agents.SandboxHook):
         if result.exit_code != 0:
             raise RuntimeError(f"seeding failed: {result.stderr[-500:]}")
 
-        # For map tasks, pre-download and render the source map pages so the
-        # worker can start verifying immediately instead of spending its session
-        # budget on PDF download and rendering.
+        # Pre-render source pages for map and data tasks so workers start
+        # with rendered images instead of spending session time on PDF I/O.
         if self.task_track.startswith("map"):
-            await self._pre_render_map_sources(ctx)
+            await self._pre_render_pages(ctx, self._map_pages())
+        elif self.task_track.startswith("data"):
+            await self._pre_render_pages(ctx, self._data_pages())
 
-    async def _pre_render_map_sources(self, ctx: agents.SandboxCallbackContext) -> None:
-        """Download S1 PDF and pre-render map pages for map verification tasks."""
-        # Extract section letter from track label (e.g. "map-section-a" → "a", "map" → "")
+    def _map_pages(self) -> list[int]:
+        """Determine which S1 PDF pages to pre-render for a map task."""
         section = ""
         if "section-" in self.task_track:
             section = self.task_track.split("section-")[-1][:1].lower()
-
-        pages_to_render = [TERRAIN_KEY_PAGE]
+        pages = [TERRAIN_KEY_PAGE]
         if section and section in MAP_SECTION_PAGES:
-            pages_to_render.append(MAP_SECTION_PAGES[section])
+            pages.append(MAP_SECTION_PAGES[section])
+        return pages
 
-        page_args = " ".join(
-            f"-f {p} -l {p}" for p in pages_to_render
-        )
+    def _data_pages(self) -> list[int]:
+        """Determine which S1 PDF pages to pre-render for a data task.
+
+        Pre-renders the common charts page range (96-111) which covers CP costs,
+        initiative, and universal CRTs — the most frequently needed data sources.
+        Workers can render additional pages as needed.
+        """
+        return DATA_CHART_PAGES["common"]
+
+    async def _pre_render_pages(
+        self, ctx: agents.SandboxCallbackContext, pages: list[int]
+    ) -> None:
+        """Download S1 PDF and pre-render specified pages at 150 DPI."""
+        if not pages:
+            return
+        page_list = " ".join(str(p) for p in pages)
         render_cmd = (
-            f"mkdir -p /tmp/map-sources && cd /tmp/map-sources && "
+            f"mkdir -p /tmp/sources && cd /tmp/sources && "
             f"curl -sL --max-time 300 -o s1.pdf {shlex.quote(S1_PDF_URL)} && "
-            f"for p in {(' '.join(str(p) for p in pages_to_render))}; do "
+            f"for p in {page_list}; do "
             f"pdftoppm -png -r 150 -f $p -l $p s1.pdf page-$p; "
             f"done && "
-            f"cp /tmp/map-sources/page-*.png /repo/.cache/map-sources/ 2>/dev/null || "
-            f"(mkdir -p /repo/.cache/map-sources && cp /tmp/map-sources/page-*.png /repo/.cache/map-sources/) && "
-            f"echo 'Map sources pre-rendered:' && ls -la /repo/.cache/map-sources/"
+            f"mkdir -p /repo/.cache/sources && "
+            f"cp /tmp/sources/page-*.png /repo/.cache/sources/ && "
+            f"echo 'Pre-rendered pages:' && ls /repo/.cache/sources/"
         )
         result = await ctx.sandbox.execute(render_cmd, timeout_seconds=600)
         if result.exit_code != 0:
-            # Non-fatal: the worker can still download sources itself
+            # Non-fatal: the worker can still download and render sources itself.
             pass
 
     async def on_destroy(self, ctx: agents.SandboxCallbackContext) -> None:
