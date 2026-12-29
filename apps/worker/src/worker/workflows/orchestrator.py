@@ -440,32 +440,39 @@ async def run_janitor_phase() -> list[str]:
     # --- Fix 1: Label hygiene ---
     all_issues = await client.list_all_open_issues()
     open_prs = await client.list_open_prs()
+    
+    # Build set of issue numbers that have open PRs referencing them.
+    # list_open_prs doesn't include body, so use find_open_pr_for_issue per issue.
     pr_issue_numbers = set()
-    for pr in open_prs:
-        body = pr.get("body") or ""
-        for match in re.finditer(r"[Cc]loses\s+#(\d+)", body):
-            pr_issue_numbers.add(int(match.group(1)))
+    for issue in all_issues:
+        num = issue["number"]
+        try:
+            pr = await client.find_open_pr_for_issue(num)
+            if pr:
+                pr_issue_numbers.add(num)
+        except Exception:
+            pass
 
     for issue in all_issues:
         num = issue["number"]
-        labels = {lbl["name"] for lbl in issue.get("labels", [])}
+        # list_all_open_issues returns labels as list[str], not list[dict]
+        labels = set(issue.get("labels", []))
 
         # Clear needs-human if no open PR and label was from automated escalation
         if "needs-human" in labels and num not in pr_issue_numbers:
             comments = await client.get_issue_comments(num)
             if comments:
                 last = comments[-1]
-                author = last.get("user", {}).get("login", "")
+                # get_issue_comments returns user as a string (login), not a dict
+                author = last.get("user", "")
                 if "cna-orchestrator" in author or "github-actions" in author:
                     await client.remove_label(num, "needs-human")
                     notes.append(f"Janitor: cleared stuck needs-human on #{num}")
 
         # Reset orphaned in-flight
         if "status/in-flight" in labels and num not in pr_issue_numbers:
-            await client.replace_labels(num, [
-                lbl["name"] for lbl in issue.get("labels", [])
-                if lbl["name"] != "status/in-flight"
-            ] + ["status/ready"])
+            new_labels = [l for l in labels if l != "status/in-flight"] + ["status/ready"]
+            await client.replace_labels(num, new_labels)
             notes.append(f"Janitor: reset orphaned in-flight on #{num} to ready")
 
     # --- Fix 2: Ownership gap auto-fix ---
@@ -551,21 +558,9 @@ async def run_janitor_phase() -> list[str]:
         except Exception as e:
             notes.append(f"Janitor: ownership fix failed: {e}")
 
-    # --- Fix 3: Stale PR detection (report only) ---
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc)
-    for pr in open_prs:
-        updated = pr.get("updated_at", "")
-        if updated:
-            try:
-                dt = datetime.fromisoformat(updated.replace("Z", "+00:00"))
-                age_hours = (now - dt).total_seconds() / 3600
-                if age_hours > 24:
-                    notes.append(
-                        f"Janitor: PR #{pr['number']} stale ({age_hours:.0f}h)"
-                    )
-            except (ValueError, TypeError):
-                pass
+    # --- Fix 3: Stale PR detection ---
+    # TODO: list_open_prs doesn't include updated_at. Fetch full PR data
+    # via get_pr() for accurate stale detection. Disabled for now.
 
     return notes
 
