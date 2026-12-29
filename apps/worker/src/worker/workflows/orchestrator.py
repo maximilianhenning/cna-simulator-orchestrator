@@ -376,11 +376,11 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
                 issues.append(f"{path} lacks source attribution")
 
     # Check 3: source file changes include test changes.
-    # Integration files (module.ts, state.ts, types.ts, index.ts) are exempt from
-    # the 1:1 mapping — they wire things together and are tested indirectly through
-    # the leaf modules they compose. Requiring their test files to change on every
-    # PR creates noise without catching real gaps.
-    INTEGRATION_FILES = {"module.ts", "state.ts", "types.ts", "index.ts"}
+    # Integration files (module.ts, state.ts, types.ts, index.ts, zoc.ts) are exempt
+    # from the 1:1 mapping — they wire things together and are tested indirectly
+    # through the leaf modules they compose. Requiring their test files to change
+    # on every PR creates noise without catching real gaps.
+    INTEGRATION_FILES = {"module.ts", "state.ts", "types.ts", "index.ts", "zoc.ts"}
     src_files = {f["filename"] for f in files if f["filename"].startswith("src/")}
     test_files = {f["filename"] for f in files if f["filename"].startswith("test/")}
     leaf_src_files = {
@@ -398,7 +398,21 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
         if "/map-terrain/section-" in src:
             section = src.split("/section-")[-1].replace(".ts", "")
             name = f"section-{section}"
+        # Direct substring match first
         has_test = any(name in t for t in test_files)
+        # Fallback: word-overlap match for reversed-word names
+        # e.g., italian-characteristics.ts → unit-characteristics-italian.test.ts
+        if not has_test:
+            src_words = set(name.replace("-", " ").replace("_", " ").split())
+            src_words.discard("test")
+            for t in test_files:
+                test_name = t.replace("test/", "").replace(".test.ts", "").replace(".ts", "")
+                test_words = set(test_name.replace("-", " ").replace("_", " ").replace("/", " ").split())
+                test_words.discard("test")
+                # Match if all significant source words appear in test name
+                if src_words and src_words.issubset(test_words):
+                    has_test = True
+                    break
         if not has_test:
             issues.append(f"{src} changed without matching test file")
 
