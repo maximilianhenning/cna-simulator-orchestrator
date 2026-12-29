@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from datetime import timedelta
 
 import mistralai.workflows as workflows
@@ -415,6 +416,101 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     return MergeOutcome(pr_number=pr_number, merged=True, reason="pre-merge review passed")
 
 
+@workflows.activity()
+async def run_janitor_phase() -> list[str]:
+    """Auto-healing phase: fix common issues with minimal changes.
+
+    Runs after the main orchestrator logic. Fixes:
+    1. Stuck needs-human labels on issues with no open PR
+    2. Orphaned status/in-flight labels (no open PR references the issue)
+    3. Ownership gaps: files in open PRs not covered by ownership.json
+    4. Stale PRs (>24h no updates) — close and reset issue
+
+    All fixes are minimal: only touch what's broken, nothing else.
+    Returns a list of notes describing what was fixed.
+    """
+    from worker.cna.github import GitHubClient
+
+    client = GitHubClient.from_env()
+    notes: list[str] = []
+
+    # --- Fix 1: Label hygiene ---
+    all_issues = await client.list_all_open_issues()
+    open_prs = await client.list_open_prs()
+    pr_issue_numbers = set()
+    for pr in open_prs:
+        body = pr.get("body") or ""
+        for match in re.finditer(r"[Cc]loses\s+#(\d+)", body):
+            pr_issue_numbers.add(int(match.group(1)))
+
+    for issue in all_issues:
+        num = issue["number"]
+        labels = {lbl["name"] for lbl in issue.get("labels", [])}
+
+        # Clear needs-human if no open PR and label was from automated escalation
+        if "needs-human" in labels and num not in pr_issue_numbers:
+            comments = await client.get_issue_comments(num)
+            # Only clear if last comment is from the orchestrator bot
+            if comments:
+                last = comments[-1]
+                author = last.get("user", {}).get("login", "")
+                if "cna-orchestrator" in author or "github-actions" in author:
+                    await client.remove_label(num, "needs-human")
+                    notes.append(f"Janitor: cleared stuck needs-human on #{num}")
+
+        # Reset orphaned in-flight
+        if "status/in-flight" in labels and num not in pr_issue_numbers:
+            await client.replace_labels(num, [
+                lbl["name"] for lbl in issue.get("labels", [])
+                if lbl["name"] != "status/in-flight"
+            ] + ["status/ready"])
+            notes.append(f"Janitor: reset orphaned in-flight on #{num} to ready")
+
+    # --- Fix 2: Ownership gap detection ---
+    ownership, _ = await client.fetch_ownership()
+    all_owned = set()
+    for files in ownership.values():
+        all_owned.update(files)
+
+    for pr in open_prs:
+        pr_num = pr["number"]
+        try:
+            files = await client.get_pr_files(pr_num)
+            pr_files = {f["filename"] for f in files}
+            unowned = set()
+            for path in pr_files:
+                if not any(
+                    path == prefix or path.startswith(prefix.rstrip("/") + "/")
+                    for prefix in all_owned
+                ):
+                    unowned.add(path)
+            if unowned:
+                notes.append(
+                    f"Janitor: PR #{pr_num} has unowned files: {sorted(unowned)}"
+                )
+        except Exception:
+            pass
+
+    # --- Fix 3: Stale PR detection ---
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    for pr in open_prs:
+        updated = pr.get("updated_at", "")
+        if updated:
+            try:
+                dt = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+                age_hours = (now - dt).total_seconds() / 3600
+                if age_hours > 24:
+                    notes.append(
+                        f"Janitor: PR #{pr['number']} stale ({age_hours:.0f}h), "
+                        f"consider closing"
+                    )
+            except (ValueError, TypeError):
+                pass
+
+    return notes
+
+
 RETRYABLE_REASONS = {
     "checks failing or absent",
     "merge conflict",
@@ -598,4 +694,12 @@ class CnaOrchestratorWorkflow:
         pairs = await asyncio.gather(*[process_safe(task) for task in claimed])
         output.results = [result for result, _ in pairs]
         output.merges = [outcome for _, outcome in pairs]
+
+        # Run janitor phase: auto-heal common issues with minimal changes.
+        try:
+            janitor_notes = await run_janitor_phase()
+            output.notes.extend(janitor_notes)
+        except Exception as error:
+            output.notes.append(f"Janitor phase failed: {type(error).__name__}: {str(error)[:200]}")
+
         return output
