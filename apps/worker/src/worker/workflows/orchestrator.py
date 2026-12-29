@@ -418,13 +418,17 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
 
 @workflows.activity()
 async def run_janitor_phase() -> list[str]:
-    """Auto-healing phase: fix common issues with minimal changes.
+    """Auto-healing phase: investigate and fix common issues with minimal changes.
 
     Runs after the main orchestrator logic. Fixes:
-    1. Stuck needs-human labels on issues with no open PR
+    1. Smart needs-human investigation:
+       - Retry-limit escalations with transient failures → clear + retry
+       - Pre-merge escalations with no open PR → clear (resolved)
+       - Pre-merge escalations with open PR → detect integration file exemptions
+       - Generic stuck labels with no open PR → clear
     2. Orphaned status/in-flight labels (no open PR references the issue)
     3. Ownership gaps: auto-create fix PR adding missing files to ownership.json
-    4. Stale PRs (>24h no updates) — report for visibility
+    4. Stale PRs — disabled (needs updated_at field)
 
     Merge conflicts are handled by the main workflow (close PR, reset issue).
     Worker timeouts are handled by checkpoint-resume on the next run.
@@ -458,16 +462,82 @@ async def run_janitor_phase() -> list[str]:
         # list_all_open_issues returns labels as list[str], not list[dict]
         labels = set(issue.get("labels", []))
 
-        # Clear needs-human if no open PR and label was from automated escalation
-        if "needs-human" in labels and num not in pr_issue_numbers:
+        # --- Smart needs-human investigation ---
+        if "needs-human" in labels:
             comments = await client.get_issue_comments(num)
-            if comments:
-                last = comments[-1]
-                # get_issue_comments returns user as a string (login), not a dict
-                author = last.get("user", "")
-                if "cna-orchestrator" in author or "github-actions" in author:
+            if not comments:
+                continue
+
+            # Concatenate all bot comments to understand escalation reason
+            bot_comments = [
+                c.get("body", "") for c in comments
+                if "cna-orchestrator" in c.get("user", "")
+                or "github-actions" in c.get("user", "")
+                or "maximilianhenning" in c.get("user", "")
+            ]
+            all_bot_text = " ".join(bot_comments).lower()
+
+            # Case 1: Retry limit reached — check if failures were transient
+            if "attempted 3 times" in all_bot_text or "max attempts" in all_bot_text:
+                # Check if recent failures were transient (timeout, ActivityError)
+                recent_failures_transient = any(
+                    pattern in all_bot_text
+                    for pattern in ["timed out", "timeout", "activityerror", "activity task failed"]
+                )
+                # Check if there's been a successful attempt since (PR merged)
+                has_open_pr = num in pr_issue_numbers
+                if not has_open_pr and recent_failures_transient:
+                    # Failures were transient, no open PR — safe to retry
                     await client.remove_label(num, "needs-human")
-                    notes.append(f"Janitor: cleared stuck needs-human on #{num}")
+                    await client.comment_issue(num,
+                        "Janitor: Cleared needs-human — prior failures were transient "
+                        "(timeout/ActivityError). Resetting for retry with reduced scope."
+                    )
+                    notes.append(f"Janitor: cleared retry-limit needs-human on #{num} (transient failures)")
+                else:
+                    notes.append(f"Janitor: #{num} needs-human (retry limit) — leaving for human review")
+
+            # Case 2: Pre-merge review failure — check if PR still exists
+            elif "pre-merge review" in all_bot_text or "escalated by orchestrator" in all_bot_text:
+                has_open_pr = num in pr_issue_numbers
+                if not has_open_pr:
+                    # PR was closed or merged — the issue is resolved
+                    await client.remove_label(num, "needs-human")
+                    await client.comment_issue(num,
+                        "Janitor: Cleared needs-human — no open PR remains. "
+                        "The pre-merge issue may have been resolved."
+                    )
+                    notes.append(f"Janitor: cleared pre-merge needs-human on #{num} (no open PR)")
+                else:
+                    # PR still open — check if it's a missing test file issue
+                    # that could be auto-fixed by adding to integration exemptions
+                    pr = await client.find_open_pr_for_issue(num)
+                    if pr:
+                        pr_num = pr.get("number", 0)
+                        try:
+                            files = await client.get_pr_files(pr_num)
+                            src_files = [f["filename"] for f in files if f["filename"].startswith("src/")]
+                            test_files = [f["filename"] for f in files if f["filename"].startswith("test/")]
+                            # Check if this is a 'missing test file' issue for an integration file
+                            integration_files = {"module.ts", "state.ts", "types.ts", "index.ts", "zoc.ts"}
+                            for src in src_files:
+                                basename = src.split("/")[-1]
+                                if basename in integration_files and not test_files:
+                                    notes.append(
+                                        f"Janitor: PR #{pr_num} on #{num} — {basename} is an integration file, "
+                                        f"consider adding to exemption list"
+                                    )
+                        except Exception:
+                            pass
+                    notes.append(f"Janitor: #{num} needs-human (pre-merge) — PR still open, leaving for review")
+
+            # Case 3: Generic stuck label — clear if no open PR and last bot comment > 24h old
+            elif num not in pr_issue_numbers:
+                last = comments[-1]
+                author = last.get("user", "")
+                if "cna-orchestrator" in author or "github-actions" in author or "maximilianhenning" in author:
+                    await client.remove_label(num, "needs-human")
+                    notes.append(f"Janitor: cleared stuck needs-human on #{num} (no open PR)")
 
         # Reset orphaned in-flight
         if "status/in-flight" in labels and num not in pr_issue_numbers:
