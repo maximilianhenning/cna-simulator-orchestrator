@@ -479,6 +479,30 @@ async def run_janitor_phase() -> list[str]:
 
             # Case 1: Retry limit reached — check if failures were transient
             if "attempted 3 times" in all_bot_text or "max attempts" in all_bot_text:
+                # Check if janitor already cleared this issue before (fight-loop guard)
+                prior_clears = sum(
+                    1 for c in bot_comments
+                    if "janitor: cleared" in c.lower()
+                )
+                # Count escalations after the last janitor clear
+                last_clear_idx = -1
+                for i, c in enumerate(bot_comments):
+                    if "janitor: cleared" in c.lower():
+                        last_clear_idx = i
+                escalations_after_clear = sum(
+                    1 for c in bot_comments[last_clear_idx + 1:]
+                    if "attempted 3 times" in c.lower() or "needs-human" in c.lower()
+                ) if last_clear_idx >= 0 else 0
+
+                # If janitor already cleared and issue was re-escalated, stop clearing
+                if prior_clears >= 1 and escalations_after_clear >= 1:
+                    notes.append(
+                        f"Janitor: #{num} needs-human (retry limit) — "
+                        f"prior clear didn't help ({prior_clears} clears, "
+                        f"{escalations_after_clear} re-escalations), leaving for human"
+                    )
+                    continue
+
                 # Check if recent failures were transient (timeout, ActivityError)
                 recent_failures_transient = any(
                     pattern in all_bot_text
@@ -487,27 +511,38 @@ async def run_janitor_phase() -> list[str]:
                 # Check if there's been a successful attempt since (PR merged)
                 has_open_pr = num in pr_issue_numbers
                 if not has_open_pr and recent_failures_transient:
-                    # Failures were transient, no open PR — safe to retry
+                    # Failures were transient, no open PR — safe to retry (first clear only)
                     await client.remove_label(num, "needs-human")
                     await client.comment_issue(num,
                         "Janitor: Cleared needs-human — prior failures were transient "
-                        "(timeout/ActivityError). Resetting for retry with reduced scope."
+                        "(timeout/ActivityError). Resetting for retry with reduced scope. "
+                        "If this issue is re-escalated, it will be left for human review."
                     )
-                    notes.append(f"Janitor: cleared retry-limit needs-human on #{num} (transient failures)")
+                    notes.append(f"Janitor: cleared retry-limit needs-human on #{num} (transient failures, first clear)")
                 else:
                     notes.append(f"Janitor: #{num} needs-human (retry limit) — leaving for human review")
 
             # Case 2: Pre-merge review failure — check if PR still exists
             elif "pre-merge review" in all_bot_text or "escalated by orchestrator" in all_bot_text:
+                # Fight-loop guard: don't clear if janitor already cleared before
+                prior_clears = sum(
+                    1 for c in bot_comments
+                    if "janitor: cleared" in c.lower()
+                )
                 has_open_pr = num in pr_issue_numbers
-                if not has_open_pr:
-                    # PR was closed or merged — the issue is resolved
+                if not has_open_pr and prior_clears == 0:
+                    # PR was closed or merged — the issue is resolved (first clear only)
                     await client.remove_label(num, "needs-human")
                     await client.comment_issue(num,
                         "Janitor: Cleared needs-human — no open PR remains. "
                         "The pre-merge issue may have been resolved."
                     )
                     notes.append(f"Janitor: cleared pre-merge needs-human on #{num} (no open PR)")
+                elif not has_open_pr and prior_clears >= 1:
+                    notes.append(
+                        f"Janitor: #{num} needs-human (pre-merge) — "
+                        f"prior clear didn't help, leaving for human"
+                    )
                 else:
                     # PR still open — check if it's a missing test file issue
                     # that could be auto-fixed by adding to integration exemptions
@@ -531,13 +566,20 @@ async def run_janitor_phase() -> list[str]:
                             pass
                     notes.append(f"Janitor: #{num} needs-human (pre-merge) — PR still open, leaving for review")
 
-            # Case 3: Generic stuck label — clear if no open PR and last bot comment > 24h old
+            # Case 3: Generic stuck label — clear if no open PR and no prior janitor clear
             elif num not in pr_issue_numbers:
+                prior_clears = sum(
+                    1 for c in bot_comments
+                    if "janitor: cleared" in c.lower()
+                )
+                if prior_clears >= 1:
+                    notes.append(f"Janitor: #{num} needs-human — prior clear didn't help, leaving for human")
+                    continue
                 last = comments[-1]
                 author = last.get("user", "")
                 if "cna-orchestrator" in author or "github-actions" in author or "maximilianhenning" in author:
                     await client.remove_label(num, "needs-human")
-                    notes.append(f"Janitor: cleared stuck needs-human on #{num} (no open PR)")
+                    notes.append(f"Janitor: cleared stuck needs-human on #{num} (no open PR, first clear)")
 
         # Reset orphaned in-flight
         if "status/in-flight" in labels and num not in pr_issue_numbers:
