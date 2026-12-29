@@ -285,29 +285,29 @@ async def file_gap_issues(gaps: list[dict], dry_run: bool) -> list[dict]:
 Visually verify base terrain for Map {section}. Currently {gap['recorded']:,} recorded ({gap['visual']:,} visual), {gap['missing']:,} missing.
 
 ## Source
-- Primary: S6.10 PDF {ord(section) - ord('A') + 1} (Map {section}), read visually against the TERRAIN KEY (S6.10 PDF 1)
+- Pre-rendered pages in `docs/sources/pages/`: `page-{188 + ord(section) - ord('A')}.jpg` (Map {section}), `page-188.jpg` (TERRAIN KEY)
 - File: `src/scenario/map-terrain/section-{section.lower()}.ts`
 
 ## Method (follow the proven workflow from docs/progress.md)
-1. **Download and render the source**: Fetch S6.10 from spigames.net, render Map {section} (PDF {ord(section) - ord('A') + 1}) and the TERRAIN KEY (PDF 1) at 150 DPI with `pdftoppm`.
+1. **Source setup**: Pre-rendered pages are in `docs/sources/pages/`. Copy to `.cache/sources/` if needed. If a page is missing, download S1 PDF and render at 150 DPI.
 2. **Generate classifier candidates**: Run `python3 scripts/hash-hex-tiles.py --section {section} --classify-all` to produce ranked candidates. Prioritize rare classes (rough, salt-marsh, coast) and low-confidence predictions.
 3. **Verify with contextual crops**: For each candidate, crop ±160px around the hex at 3× upscale. Compare directly against the printed TERRAIN KEY. Do not rely on contact sheets alone — edge contamination causes false positives.
 4. **Record with source attribution**: Add records to `src/scenario/map-terrain/section-{section.lower()}.ts` with `verification: 'visual-tile'`, the source PDF page, and notes describing the visual evidence.
 
 ## Acceptance criteria
 - [ ] Read `docs/AUTOMATION.md`, `docs/progress.md`, and `docs/map-coordinate-system.md`
-- [ ] Visually verify up to 50 hexes using high-zoom contextual crops (±160px, 3× upscale)
+- [ ] Visually verify up to 20 hexes using high-zoom contextual crops (±160px, 3× upscale)
 - [ ] Prioritize rare classes and classifier-uncertain predictions over bulk clear/sea
 - [ ] Record in `src/scenario/map-terrain/section-{section.lower()}.ts` with `verification: 'visual-tile'`
-- [ ] Update count assertions in `test/map-terrain.test.ts`
+- [ ] Update count assertions in `test/map-terrain/section-{section.lower()}.test.ts`
 - [ ] Run `npm test`, `npm run typecheck`, `npm run build`
 - [ ] Update `docs/progress.md` with the batch results
 
 ## File ownership
-- Only edit: `src/scenario/map-terrain/section-{section.lower()}.ts`, `test/map-terrain.test.ts`, `docs/progress.md`
+- Only edit: `src/scenario/map-terrain/section-{section.lower()}.ts`, `test/map-terrain/section-{section.lower()}.test.ts`, `docs/progress.md`
 
 ---
-*Auto-filed by cna-decompose on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
+*Auto-filed by cna-issuer on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
 """
         elif gap["type"] == "data":
             body = f"""## Scope

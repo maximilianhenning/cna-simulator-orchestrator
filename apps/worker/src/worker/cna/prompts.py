@@ -77,9 +77,13 @@ MAP_WORKFLOW = """
 You are doing visual map terrain verification. Follow this proven workflow:
 
 1. **Source setup** (do this FIRST, before any verification):
-   - Download S6.10 from https://www.spigames.net/spigames.net/rules_downloads.htm
-   - Render the map section PDF and TERRAIN KEY (PDF 1) at 150 DPI: `pdftoppm -png -r 150 -f <page> -l <page> input.pdf output`
-   - The TERRAIN KEY on PDF 1 is your ground truth for all terrain class decisions.
+   - Pre-rendered map pages are in `docs/sources/pages/` (committed to the repo).
+   - Map section pages: `page-188.jpg` (A) through `page-192.jpg` (E).
+   - TERRAIN KEY is on `page-188.jpg` (Map A page).
+   - Copy needed pages to `.cache/sources/` if not already there.
+   - If a page is missing, download S1 PDF and render it:
+     `curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`
+     then `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
 
 2. **Generate classifier candidates**:
    - Run `python3 scripts/hash-hex-tiles.py --section <X> --classify-all` to get ranked predictions.
@@ -95,12 +99,12 @@ You are doing visual map terrain verification. Follow this proven workflow:
 4. **Recording**:
    - Add records to `src/scenario/map-terrain/section-<x>.ts` using the `verified()` helper.
    - Include: hexId, base terrain, verification: 'visual-tile', verifiedAt date, source, and notes describing the visual evidence.
-   - Update count assertions in `test/map-terrain.test.ts` to match your changes.
+   - Update count assertions in `test/map-terrain/section-<x>.test.ts` to match your changes.
 
 5. **Quality bar**:
    - Every record must be visually verified — do not add classifier-auto-accept records.
    - If a hex is ambiguous after multiple reads, skip it and note it in docs/progress.md rather than guessing.
-   - Aim for 30-50 verified hexes per session. Quality over quantity.
+   - Aim for 15-20 verified hexes per session. Quality over quantity. Smaller batches prevent timeouts.
 """
 
 
