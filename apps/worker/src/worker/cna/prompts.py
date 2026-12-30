@@ -85,13 +85,12 @@ MAP_WORKFLOW = """
 You are doing visual map terrain verification. Follow this proven workflow:
 
 1. **Source setup** (do this FIRST, before any verification):
-   - Pre-rendered map pages are in `docs/sources/pages/` (committed to the repo).
-   - Map section pages: `page-188.jpg` (A) through `page-192.jpg` (E).
-   - TERRAIN KEY is on `page-188.jpg` (Map A page).
-   - Copy needed pages to `.cache/sources/` if not already there.
-   - If a page is missing, download S1 PDF and render it:
+   - The seed hook pre-renders your map section page + TERRAIN KEY into `.cache/sources/`.
+   - Map section pages: page 188 (A) through 192 (E). TERRAIN KEY is on page 188 (Map A).
+   - If a needed page is not in `.cache/sources/`, render it from the S1 PDF:
      `curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`
      then `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
+     and copy to `.cache/sources/`. (Page images are not committed to the repo.)
 
 2. **Generate classifier candidates**:
    - Run `python3 scripts/hash-hex-tiles.py --section <X> --classify-all` to get ranked predictions.

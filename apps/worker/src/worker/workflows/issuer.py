@@ -290,11 +290,11 @@ async def file_gap_issues(gaps: list[dict], dry_run: bool) -> list[dict]:
 Visually verify base terrain for Map {section}. Currently {gap['recorded']:,} recorded ({gap['visual']:,} visual), {gap['missing']:,} missing.
 
 ## Source
-- Pre-rendered pages in `docs/sources/pages/`: `page-{188 + ord(section) - ord('A')}.jpg` (Map {section}), `page-188.jpg` (TERRAIN KEY)
+- S1 PDF page {188 + ord(section) - ord('A')} (Map {section}); TERRAIN KEY on page 188. The seed hook pre-renders these into `.cache/sources/`; render from the PDF if missing (page images are not committed to the repo).
 - File: `src/scenario/map-terrain/section-{section.lower()}.ts`
 
 ## Method (follow the proven workflow from docs/progress.md)
-1. **Source setup**: Pre-rendered pages are in `docs/sources/pages/`. Copy to `.cache/sources/` if needed. If a page is missing, download S1 PDF and render at 150 DPI.
+1. **Source setup**: Needed pages are pre-rendered into `.cache/sources/` by the seed hook. If a page is missing, download the S1 PDF and render it at 150 DPI into `.cache/sources/`.
 2. **Generate classifier candidates**: Run `python3 scripts/hash-hex-tiles.py --section {section} --classify-all` to produce ranked candidates. Prioritize rare classes (rough, salt-marsh, coast) and low-confidence predictions.
 3. **Verify with contextual crops**: For each candidate, crop ±160px around the hex at 3× upscale. Compare directly against the printed TERRAIN KEY. Do not rely on contact sheets alone — edge contamination causes false positives.
 4. **Record with source attribution**: Add records to `src/scenario/map-terrain/section-{section.lower()}.ts` with `verification: 'visual-tile'`, the source PDF page, and notes describing the visual evidence.

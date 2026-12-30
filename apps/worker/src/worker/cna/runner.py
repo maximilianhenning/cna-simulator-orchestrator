@@ -126,52 +126,27 @@ class _SeedHook(agents.SandboxHook):
     async def _pre_render_pages(
         self, ctx: agents.SandboxCallbackContext, pages: list[int]
     ) -> None:
-        """Copy pre-rendered pages from the repo, falling back to PDF download.
+        """Render the needed source pages from the S1 PDF into .cache/sources/.
 
-        Pages committed at docs/sources/pages/ are copied to .cache/sources/
-        where worker prompts reference them. Pages not in the committed set
-        are rendered from the PDF as a fallback.
+        Page images are no longer committed to the repo (binding provenance rule:
+        never commit page images). The PDF is ~128MB and downloads in ~20s, so we
+        render the task's pages on demand here so the worker starts with them ready.
+        Non-fatal: the worker can render pages itself if this fails.
         """
         if not pages:
             return
 
-        # Step 1: Copy committed pre-rendered pages (no download needed).
-        # Map pages are .jpg, data pages are .png.
-        copy_cmd = (
-            f"mkdir -p /repo/.cache/sources && "
-            f"cd /repo/docs/sources/pages && "
-            f"for p in {' '.join(str(p) for p in pages)}; do "
-            f"cp page-$p.jpg /repo/.cache/sources/ 2>/dev/null || "
-            f"cp page-$p.png /repo/.cache/sources/ 2>/dev/null || "
-            f"echo \"page-$p not pre-rendered\"; "
-            f"done && "
-            f"echo 'Copied pre-rendered pages:' && ls /repo/.cache/sources/"
-        )
-        result = await ctx.sandbox.execute(copy_cmd, timeout_seconds=60)
-
-        # Step 2: Check which pages are still missing and render from PDF.
-        missing_check = await ctx.sandbox.execute(
-            f"cd /repo/.cache/sources && "
-            f"for p in {' '.join(str(p) for p in pages)}; do "
-            f"[ ! -f page-$p.jpg ] && [ ! -f page-$p.png ] && echo $p; "
-            f"done"
-        )
-        missing = [int(p) for p in missing_check.stdout.strip().split() if p.strip()]
-        if not missing:
-            return
-
-        # Step 3: Download PDF and render only missing pages.
-        page_list = " ".join(str(p) for p in missing)
+        page_list = " ".join(str(p) for p in pages)
         render_cmd = (
-            f"mkdir -p /tmp/sources && cd /tmp/sources && "
-            f"curl -sL --max-time 300 -o s1.pdf {shlex.quote(S1_PDF_URL)} && "
+            f"mkdir -p /repo/.cache/sources /tmp/sources && cd /tmp/sources && "
+            f"curl -sL --max-time 180 -o s1.pdf {shlex.quote(S1_PDF_URL)} && "
             f"for p in {page_list}; do "
             f"pdftoppm -png -r 150 -f $p -l $p s1.pdf page-$p; "
             f"done && "
             f"cp /tmp/sources/page-*.png /repo/.cache/sources/ && "
-            f"echo 'Rendered missing pages:' && ls /repo/.cache/sources/"
+            f"echo 'Rendered pages:' && ls /repo/.cache/sources/"
         )
-        result = await ctx.sandbox.execute(render_cmd, timeout_seconds=600)
+        result = await ctx.sandbox.execute(render_cmd, timeout_seconds=300)
         if result.exit_code != 0:
             # Non-fatal: the worker can still download and render sources itself.
             pass
