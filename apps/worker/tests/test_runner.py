@@ -4,7 +4,6 @@ import pytest
 from mistralai import agents
 from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError
 
-import worker.cna.runner as runner_module
 from worker.cna.memory import WorkerMemoryGuardrail
 from worker.cna.models import Task
 from worker.cna.runner import SandboxAgentRunner, _SeedHook
@@ -12,22 +11,26 @@ from worker.cna.runner import SandboxAgentRunner, _SeedHook
 
 def test_seed_hook_round_trip_uses_json_constructor_arguments(tmp_path) -> None:
     output_path = tmp_path / "changes.json"
-    hook = _SeedHook("dA==", str(output_path))
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "main",
+        str(output_path),
+        "data",
+        "Source: S1 PDF 168",
+    )
 
     restored = _SeedHook.from_unified_state(hook.serialize_unified()["state"])
 
-    assert restored.tarball_b64 == "dA=="
+    assert restored.clone_url == "https://github.com/maximilianhenning/cna-simulator.git"
+    assert restored.ref == "main"
     assert restored.output_path == str(output_path)
+    assert restored.task_track == "data"
+    assert restored.task_body == "Source: S1 PDF 168"
 
 
 class FakeSeedSandbox:
     def __init__(self) -> None:
-        self.uploads: list[tuple[str, bytes]] = []
         self.commands: list[str] = []
-
-    async def write_file(self, name: str, content: bytes) -> str:
-        self.uploads.append((name, content))
-        return f"/hook/files/{name}"
 
     async def execute(self, command: str, timeout_seconds: int | None = None):
         self.commands.append(command)
@@ -35,28 +38,63 @@ class FakeSeedSandbox:
 
 
 @pytest.mark.asyncio
-async def test_seed_hook_uploads_payload_in_chunks(
+async def test_seed_hook_clones_repo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(runner_module, "_UPLOAD_CHUNK_BYTES", 4)
     sandbox = FakeSeedSandbox()
-    hook = _SeedHook("YWJjZGVm", "/tmp/changes.json")
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "main",
+        "/tmp/changes.json",
+    )
 
     await hook.on_create(SimpleNamespace(sandbox=sandbox))
 
-    assert [name for name, _ in sandbox.uploads] == [
-        "repo.tar.gz.b64.0000",
-        "repo.tar.gz.b64.0001",
-    ]
-    assert b"".join(content for _, content in sandbox.uploads) == b"YWJjZGVm"
-    assert sandbox.commands[0].startswith(
-        "cat /hook/files/repo.tar.gz.b64.0000 "
-        "/hook/files/repo.tar.gz.b64.0001 | base64 -d > repo.tar.gz && "
-    )
+    clone_cmd = sandbox.commands[0]
+    assert "git clone --depth 1 --branch main" in clone_cmd
+    assert "https://github.com/maximilianhenning/cna-simulator.git" in clone_cmd
+    assert "rm -rf /repo" in clone_cmd
     assert (
         "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
-        "'__pycache__/' '*.pyc' >> .git/info/exclude" in sandbox.commands[0]
+        "'__pycache__/' '*.pyc' >> .git/info/exclude" in clone_cmd
     )
+
+
+@pytest.mark.asyncio
+async def test_seed_hook_clone_falls_back_to_default_branch() -> None:
+    sandbox = FakeSeedSandbox()
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "cna/deleted-branch",
+        "/tmp/changes.json",
+    )
+
+    await hook.on_create(SimpleNamespace(sandbox=sandbox))
+
+    clone_cmd = sandbox.commands[0]
+    # Fallback: if the named branch is gone, clone the default branch.
+    assert "||" in clone_cmd
+    assert "git clone --depth 1 https://github.com/maximilianhenning/cna-simulator.git /repo" in clone_cmd
+
+
+def test_data_pages_extracts_task_body_references() -> None:
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "main",
+        "/tmp/changes.json",
+        "data",
+        "Primary S1 PDF 168; duplicate S6.5 PDF 23. Also see S1 PDF 170-172.",
+    )
+    pages = hook._data_pages()
+    # Common range 96-111 plus extracted 168 and 170-172.
+    assert 168 in pages
+    assert 170 in pages
+    assert 171 in pages
+    assert 172 in pages
+    assert 96 in pages
+    assert 111 in pages
+    # S6.5 PDF 23 must NOT be extracted (only S1 PDF references).
+    assert 23 not in pages
 
 
 class FakeSandbox:
@@ -105,9 +143,7 @@ class FakeAgent:
 
 
 class FakeGitHub:
-    async def fetch_tarball(self, ref: str) -> bytes:
-        assert ref == "main"
-        return b"tarball"
+    repo = "maximilianhenning/cna-simulator"
 
 
 @pytest.mark.asyncio

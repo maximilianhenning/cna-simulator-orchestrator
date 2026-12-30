@@ -1,4 +1,3 @@
-import base64
 import os
 import shlex
 from pathlib import Path
@@ -11,8 +10,6 @@ from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralC
 from .github import GitHubClient
 from .memory import WorkerMemoryGuardrail
 from .models import Task, WorkerChanges
-
-_UPLOAD_CHUNK_BYTES = 512 * 1024
 
 # S1 PDF: 192-page complete rulebook with all maps, charts, and rules.
 S1_PDF_URL = "https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf"
@@ -45,35 +42,38 @@ class WorkerRunner(Protocol):
 
 
 class _SeedHook(agents.SandboxHook):
-    def __init__(self, tarball_b64: str, output_path: str, task_track: str = "") -> None:
-        self.tarball_b64 = tarball_b64
+    def __init__(
+        self,
+        clone_url: str,
+        ref: str,
+        output_path: str,
+        task_track: str = "",
+        task_body: str = "",
+    ) -> None:
+        self.clone_url = clone_url
+        self.ref = ref
         self.output_path = output_path
         self.task_track = task_track
+        self.task_body = task_body
 
     async def on_create(self, ctx: agents.SandboxCallbackContext) -> None:
-        payload = self.tarball_b64.encode("ascii")
-        if not payload:
-            raise ValueError("repository tarball is empty")
-        paths: list[str] = []
-        for index, offset in enumerate(range(0, len(payload), _UPLOAD_CHUNK_BYTES)):
-            path = await ctx.sandbox.write_file(
-                f"repo.tar.gz.b64.{index:04d}",
-                payload[offset : offset + _UPLOAD_CHUNK_BYTES],
-            )
-            paths.append(path)
-        archives = " ".join(shlex.quote(path) for path in paths)
-        result = await ctx.sandbox.execute(
-            f"cat {archives} | base64 -d > repo.tar.gz && "
-            "mkdir -p repo && tar xzf repo.tar.gz -C repo --strip-components=1 && "
-            "cd repo && git init -q && "
+        # Clone directly from GitHub (public repo). Git's packfile transfer
+        # over a single connection is far faster than base64-encoding a
+        # tarball and uploading it in 512KB chunks (~92 round-trips for a
+        # 35MB repo). Falls back to the default branch if the ref is gone
+        # (e.g., a stale checkpoint-resume branch was deleted).
+        clone_cmd = (
+            f"rm -rf /repo; "
+            f"git clone --depth 1 --branch {shlex.quote(self.ref)} "
+            f"{shlex.quote(self.clone_url)} /repo 2>/dev/null || "
+            f"(rm -rf /repo && git clone --depth 1 {shlex.quote(self.clone_url)} /repo) && "
+            "cd /repo && "
             "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
-            "'__pycache__/' '*.pyc' >> .git/info/exclude && "
-            "git add -A && "
-            "git -c user.name=seed -c user.email=seed@localhost commit -qm seed",
-            timeout_seconds=240,
+            "'__pycache__/' '*.pyc' >> .git/info/exclude"
         )
+        result = await ctx.sandbox.execute(clone_cmd, timeout_seconds=300)
         if result.exit_code != 0:
-            raise RuntimeError(f"seeding failed: {result.stderr[-500:]}")
+            raise RuntimeError(f"clone failed: {result.stderr[-500:]}")
 
         # Pre-render source pages for map and data tasks so workers start
         # with rendered images instead of spending session time on PDF I/O.
@@ -95,11 +95,22 @@ class _SeedHook(agents.SandboxHook):
     def _data_pages(self) -> list[int]:
         """Determine which S1 PDF pages to pre-render for a data task.
 
-        Pre-renders the common charts page range (96-111) which covers CP costs,
-        initiative, and universal CRTs — the most frequently needed data sources.
-        Workers can render additional pages as needed.
+        Combines the common charts range (96-111) with any specific pages
+        referenced in the task body (e.g., 'S1 PDF 168'). Tasks citing pages
+        outside the committed pre-rendered set would otherwise force the
+        worker to download the full 129 MiB PDF mid-session.
         """
-        return DATA_CHART_PAGES["common"]
+        import re
+
+        pages = set(DATA_CHART_PAGES["common"])
+        # Extract 'S1 PDF N' / 'S1 PDF N-M' references from the task body.
+        for match in re.finditer(r"S1 PDF (\d+)(?:\s*[-–]\s*(\d+))?", self.task_body):
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else start
+            # Cap range size to avoid huge renders from greedy matches.
+            if 1 <= start <= 192 and 1 <= end <= 192 and (end - start) <= 20:
+                pages.update(range(start, end + 1))
+        return sorted(pages)
 
     async def _pre_render_pages(
         self, ctx: agents.SandboxCallbackContext, pages: list[int]
@@ -184,7 +195,7 @@ class SandboxAgentRunner:
         # When resuming from a previous attempt, seed from the PR branch so
         # previous work is already applied. Git status will only show new changes.
         ref = resume_ref or "main"
-        tarball = await self.github.fetch_tarball(ref)
+        clone_url = f"https://github.com/{self.github.repo}.git"
         with TemporaryDirectory(prefix="cna-worker-") as directory:
             output_path = Path(directory) / "changes.json"
             agent = agents.Agent(
@@ -204,7 +215,7 @@ class SandboxAgentRunner:
                 guardrails=[WorkerMemoryGuardrail()],
                 environment=agents.MistralSandbox(
                     hooks=[
-                        _SeedHook(base64.b64encode(tarball).decode(), str(output_path), task.track),
+                        _SeedHook(clone_url, ref, str(output_path), task.track, task.body),
                         agents.pattern.sandbox_hook.GitIdentity(
                             name="cna-orchestrator",
                             email="cna-orchestrator@users.noreply.github.com",
