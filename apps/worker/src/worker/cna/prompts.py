@@ -4,10 +4,15 @@ from .models import Task
 
 STANDING_RULES = """You are a worker on the CNA simulator project: a headless TypeScript/Node
 simulator for the original SPI 1979 board game The Campaign for North Africa.
-The repository is seeded at ./repo on the main branch. Work only inside ./repo.
+The repository is seeded at ./repo on the main branch with node_modules already
+installed — do NOT run npm ci or npm install unless node_modules is missing or
+commands fail with 'module not found' (then run `npm ci` once). Work only inside ./repo.
 
-Before editing anything, read docs/progress.md, docs/rules-coverage.md,
-docs/AUTOMATION.md and docs/source-issues.md.
+Before editing anything, read docs/AUTOMATION.md and the sections of
+docs/progress.md and docs/rules-coverage.md relevant to your task's track and
+rule area (grep for your case/chart number rather than loading whole files).
+Skim docs/source-issues.md for rulings matching your task's keywords. Loading
+all four files in full wastes context and session time.
 
 Binding project rules:
 - Never invent rules, values, or data. Transcribe only from the registered sources,
@@ -27,23 +32,19 @@ Binding project rules:
 - Stack: TypeScript on Node.js >= 22, zero runtime dependencies, node:test.
   Do not add dependencies without justification.
 - **CI MUST pass before you finish. This is a hard requirement, not a suggestion.**
-  Before concluding your session, run ALL of these and confirm zero failures:
-  1. `rm -rf dist && npm ci` (clean install)
-  2. `npm test` (full test suite)
-  3. `npm run typecheck` (type checking)
-  4. `npm run build` (production build)
-  If ANY of these fail, fix the issue and re-run until all pass. Do not finish
-  your session with a red test suite — the PR will be rejected by CI and the
-  task will be retried, wasting another worker session.
+  node_modules is pre-installed and dependencies are unchanged, so do NOT reinstall.
+  To verify, run exactly these two commands and confirm zero failures:
+  1. `npm test 2>&1 | tail -5` — this builds (tsc) and runs the full suite; confirm `# fail 0`
+  2. `npm run typecheck 2>&1 | tail -5` — confirm zero errors
+  (`npm test` already runs `npm run build`, so a separate build step is redundant.)
+  If either fails, fix and re-run. **Time-box fixing: after 2 failed fix attempts,
+  stop and commit your best working state.** Document the remaining failures in
+  the PR body. A partial, documented PR is far better than looping until the
+  session times out and produces nothing — a timeout wastes the entire session.
 - When adding data records (terrain, charts, counters, OA rows), check for and
-  update any tests that assert specific counts, totals, or set sizes. Tests like
-  "base terrain counts match pilot + classifier-auto-accept sets" or "verification
-  method breakdown" have hardcoded expectations that break when you add records.
-  Search the test directory for the module you edited and update every count
-  assertion to match your changes. Run npm test and fix every failure before
-  finishing — a red test suite means your PR will be rejected by CI.
-- **Final self-check before finishing**: Run `npm test 2>&1 | tail -5` and verify
-  the output shows `# fail 0`. If it shows any failures, you are not done.
+  update any tests that assert specific counts, totals, or set sizes. Search the
+  test directory for the module you edited and update every count assertion to
+  match your changes before running the full suite — a red suite means rejection.
 - Stage files by explicit path. Never git add -A. Never commit .cache/, dist/,
   node_modules/ or coverage output.
 - Update docs/rules-coverage.md with case-level entries (source + PDF page, module,

@@ -75,6 +75,16 @@ class _SeedHook(agents.SandboxHook):
         if result.exit_code != 0:
             raise RuntimeError(f"clone failed: {result.stderr[-500:]}")
 
+        # Pre-install dependencies so the worker starts with node_modules ready
+        # instead of spending session time on npm ci. Non-fatal: the worker can
+        # install itself if this fails (e.g., network restricted). node_modules
+        # is gitignored so it never pollutes change collection.
+        await ctx.sandbox.execute(
+            "cd /repo && npm ci --no-audit --no-fund >/tmp/npm-ci.log 2>&1; "
+            "tail -3 /tmp/npm-ci.log",
+            timeout_seconds=300,
+        )
+
         # Pre-render source pages for map and data tasks so workers start
         # with rendered images instead of spending session time on PDF I/O.
         if self.task_track.startswith("map"):
