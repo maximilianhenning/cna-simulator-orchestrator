@@ -53,7 +53,7 @@ async def test_seed_hook_clones_repo(
     clone_cmd = sandbox.commands[0]
     assert "git clone --depth 1 --branch main" in clone_cmd
     assert "https://github.com/maximilianhenning/cna-simulator.git" in clone_cmd
-    assert "rm -rf /repo" in clone_cmd
+    assert "rm -rf repo" in clone_cmd
     assert (
         "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
         "'__pycache__/' '*.pyc' >> .git/info/exclude" in clone_cmd
@@ -74,7 +74,7 @@ async def test_seed_hook_clone_falls_back_to_default_branch() -> None:
     clone_cmd = sandbox.commands[0]
     # Fallback: if the named branch is gone, clone the default branch.
     assert "||" in clone_cmd
-    assert "git clone --depth 1 https://github.com/maximilianhenning/cna-simulator.git /repo" in clone_cmd
+    assert "git clone --depth 1 https://github.com/maximilianhenning/cna-simulator.git repo" in clone_cmd
 
 
 def test_data_pages_extracts_task_body_references() -> None:

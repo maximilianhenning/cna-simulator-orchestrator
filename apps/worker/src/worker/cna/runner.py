@@ -62,12 +62,17 @@ class _SeedHook(agents.SandboxHook):
         # base64-encoding a tarball and uploading it in 512KB chunks
         # (~92 round-trips for a 35MB repo). Falls back to the default branch
         # if the ref is gone (e.g., a stale checkpoint-resume branch deleted).
+        #
+        # Use a RELATIVE path (repo, not /repo) so the clone lands in the
+        # sandbox workspace — the same directory on_destroy and the worker
+        # prompts resolve against. An absolute /repo at the filesystem root
+        # is not writable in current sandbox images (Permission denied).
         clone_cmd = (
-            f"rm -rf /repo; "
+            f"rm -rf repo; "
             f"git clone --depth 1 --branch {shlex.quote(self.ref)} "
-            f"{shlex.quote(self.clone_url)} /repo 2>/dev/null || "
-            f"(rm -rf /repo && git clone --depth 1 {shlex.quote(self.clone_url)} /repo) && "
-            "cd /repo && "
+            f"{shlex.quote(self.clone_url)} repo 2>/dev/null || "
+            f"(rm -rf repo && git clone --depth 1 {shlex.quote(self.clone_url)} repo) && "
+            "cd repo && "
             "printf '%s\\n' '.cache/' 'dist/' 'node_modules/' 'coverage/' "
             "'__pycache__/' '*.pyc' >> .git/info/exclude"
         )
@@ -81,7 +86,7 @@ class _SeedHook(agents.SandboxHook):
         # back to running npm ci itself if this fails or times out. node_modules
         # is gitignored so it never pollutes change collection.
         await ctx.sandbox.execute(
-            "cd /repo && timeout 120 npm ci --no-audit --no-fund >/tmp/npm-ci.log 2>&1; "
+            "cd repo && timeout 120 npm ci --no-audit --no-fund >/tmp/npm-ci.log 2>&1; "
             "tail -3 /tmp/npm-ci.log",
             timeout_seconds=150,
         )
@@ -140,13 +145,14 @@ class _SeedHook(agents.SandboxHook):
 
         page_list = " ".join(str(p) for p in pages)
         render_cmd = (
-            f"mkdir -p /repo/.cache/sources /tmp/sources && cd /tmp/sources && "
+            f"REPO_DIR=\"$(pwd)/repo\" && "
+            f"mkdir -p \"$REPO_DIR/.cache/sources\" /tmp/sources && cd /tmp/sources && "
             f"curl -sL --max-time 180 -o s1.pdf {shlex.quote(S1_PDF_URL)} && "
             f"for p in {page_list}; do "
             f"pdftoppm -png -r 150 -f $p -l $p s1.pdf page-$p; "
             f"done && "
-            f"cp /tmp/sources/page-*.png /repo/.cache/sources/ && "
-            f"echo 'Rendered pages:' && ls /repo/.cache/sources/"
+            f"cp /tmp/sources/page-*.png \"$REPO_DIR/.cache/sources/\" && "
+            f"echo 'Rendered pages:' && ls \"$REPO_DIR/.cache/sources/\""
         )
         result = await ctx.sandbox.execute(render_cmd, timeout_seconds=300)
         if result.exit_code != 0:
