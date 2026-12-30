@@ -29,6 +29,6 @@ create_label "needs-human" "2499f8" "Requires the user's decision"
 create_label "priority/high" "d73a4a" "High priority"
 create_label "priority/normal" "6bdda7" "Normal priority"
 create_label "priority/low" "6bdda7" "Low priority"
-create_label "auto-decomposed" "fbca04" "Auto-filed by cna-decompose workflow"
+create_label "auto-decomposed" "fbca04" "Auto-filed by cna-issuer workflow"
 
 echo "Done. depends/<n> labels are created dynamically as issues are filed."

@@ -12,7 +12,7 @@ GitHub (cna-simulator)          Mistral Studio              GitHub (cna-simulato
 │ Issue board      │──fetch───▶│ cna-orchestrator │──PRs──▶│ Pull requests    │
 │ (labels, deps)   │           │ (every 30 min)   │        │ CI checks        │
 │                  │◀──labels──│                  │◀─merge─│                  │
-│ Progress docs    │──read────▶│ cna-decompose    │──issues─▶│ New issues       │
+│ Progress docs    │──read────▶│ cna-issuer       │──issues─▶│ New issues       │
 │                  │           │ (daily 06:00)    │        │                  │
 └──────────────────┘           └──────────────────┘        └──────────────────┘
 ```
@@ -71,7 +71,7 @@ Or create manually:
 | `priority/high` | `#d73a4a` | High priority |
 | `priority/normal` | `#6bdda7` | Normal priority |
 | `priority/low` | `#6bdda7` | Low priority |
-| `auto-decomposed` | `#fbca04` | Auto-filed by cna-decompose |
+| `auto-decomposed` | `#fbca04` | Auto-filed by cna-issuer |
 
 `depends/<n>` labels are created dynamically as issues are filed.
 
@@ -109,15 +109,15 @@ create_workflow_schedule(
     workflow_identifier="cna-orchestrator",
     deployment_name="cna-orchestrator-worker",
     schedule={
-        "input": {"dry_run": False, "max_workers": 3, "max_wait_minutes": 15},
+        "input": {"dry_run": False, "max_workers": 2, "max_wait_minutes": 15},
         "intervals": [{"every": "PT30M"}],
         "policy": {"overlap": 1, "pause_on_failure": False},
     },
 )
 
-# cna-decompose: daily at 06:00 UTC
+# cna-issuer: daily at 06:00 UTC
 create_workflow_schedule(
-    workflow_identifier="cna-decompose",
+    workflow_identifier="cna-issuer",
     deployment_name="cna-orchestrator-worker",
     schedule={
         "input": {"dry_run": False},
@@ -151,7 +151,7 @@ list_workflow_schedules()
 
 1. Recreate workspace secrets (`cna_github_token`, `mistral_api_key`)
 2. Redeploy: `mistral apps deploy` from the orchestrator repo
-3. Recreate all three schedules (see "Create schedules" above)
+3. Recreate both schedules (see "Create schedules" above)
 4. Verify with a manual dry-run: `{"dry_run": true, "max_workers": 1}`
 
 ### Scenario: GitHub PAT expired or revoked
@@ -180,7 +180,7 @@ contains no orchestrator code — only the task board, docs, and ownership map.
 3. Create GitHub PAT and store as secret
 4. Run `bash scripts/setup-labels.sh` on the simulator repo
 5. Deploy the orchestrator
-6. Create all three schedules
+6. Create both schedules
 7. Seed the issue board (issues are the task queue — if starting fresh,
    file initial issues from the progress docs)
 8. Run a manual dry-run to verify

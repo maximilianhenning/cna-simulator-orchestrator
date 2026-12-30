@@ -1,7 +1,7 @@
 # cna-orchestrator
 
 Autonomous workforce orchestrator for [maximilianhenning/cna-simulator](https://github.com/maximilianhenning/cna-simulator).
-One manually started run claims ready tasks from the simulator's GitHub issue task
+A scheduled run claims ready tasks from the simulator's GitHub issue task
 board, runs up to `max_workers` sandboxed coding agents in parallel, publishes their
 work as pull requests, and squash-merges the PRs that pass CI and the track
 file-ownership policy.
@@ -9,9 +9,9 @@ file-ownership policy.
 Built on Mistral Workflows (`mistralai-workflows` v4) with Agents SDK
 (`mistralai-agents`) worker sessions in `MistralSandbox`. All GitHub access uses one
 fine-grained PAT read from the `CNA_GITHUB_TOKEN` environment variable, inside
-activities only. The PAT never enters the agent sandbox: the sandbox receives a
-repo tarball and returns changed file contents; the host publishes them via the
-GitHub API.
+activities only. The PAT never enters the agent sandbox: the sandbox clones the
+public repo directly (git clone) and returns changed file contents; the host
+publishes them via the GitHub API.
 
 ## How a run works
 
@@ -91,11 +91,11 @@ mistral apps deploy         # creates managed deployment cna-orchestrator-worker
 Start a run from Studio (Workflows -> cna-orchestrator -> Start Workflow) or the API:
 
 ```json
-{"dry_run": true, "max_workers": 3}
+{"dry_run": true, "max_workers": 2}
 ```
 
 `dry_run` defaults to `true`: a dry run reports the claim plan and touches nothing.
-Real runs need `{"dry_run": false, "max_workers": 3}` and the prerequisites above.
+Real runs need `{"dry_run": false, "max_workers": 2}` and the prerequisites above.
 `fixture: "demo"` runs entirely on synthetic in-code data for testing; it never
 touches GitHub or sandboxes.
 
@@ -115,11 +115,12 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - The PAT is scoped to the simulator repo only, so workers cannot modify this
   orchestrator repository.
 - Merge policy is deterministic code (`worker/cna/policy.py`), not model judgment.
-- Worker sessions cap at 512 iterations, 90-minute timeout, compact at 50K tokens,
+- Worker sessions cap at 512 iterations, 120-minute timeout, compact at 50K tokens,
   and disable subagents and background processes. `worker/cna/memory.py` rejects
   direct PDF reads and binary-shell shortcuts, truncates large tool results, and
-  bounds image payloads (24 images / 16MB per session). Early stop reasons are
-  rejected instead of publishing partial work.
+  bounds image payloads (24 images / 16MB per session). If a session stops early
+  (e.g., iteration limit) but collected changes, those changes are still published
+  and gated by pre-merge review + CI rather than discarded.
 
 ## Deployment (live on Mistral Studio)
 
@@ -128,25 +129,28 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - **Operations guide:** [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — full deployment,
   schedule recovery, secret management, and disaster recovery instructions
 - **Schedules:**
-  - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=3`
-  - `cna-decompose`: daily 06:00 UTC (gap detection from progress docs)
+  - `cna-orchestrator`: every 30 min, `dry_run=false`, `max_workers=2`
+  - `cna-issuer`: daily 06:00 UTC (gap detection from progress docs + board hygiene)
 - **Pilot result:** Issue #38 → PR #93 merged successfully (2026-12-27).
   Agent worked 42 minutes, transcribed Commonwealth characteristics chart,
   CI passed, auto-merge blocked only by a CI-pending race condition (since fixed).
 
 ## Additional workflows
 
-- **`cna-decompose`** (`workflows/decompose.py`): reads progress docs
+- **`cna-issuer`** (`workflows/issuer.py`): reads progress docs
   (`progress.md`, `mechanics-progress.md`, `rules-coverage.md`), detects
   quantified gaps not yet on the issue board, and files properly-labeled issues.
+  Also runs a board-hygiene check (missing status labels, body-only dependencies).
   Deterministic and rule-based. Uses `auto-decomposed` label to prevent duplicates.
+  Data-task batches are capped at 2 areas and map/data/mechanics templates carry
+  explicit scope caps to keep tasks within the worker time window.
 
 ## Known limitations (v1)
 
 - Map feature layers (locations, facilities, surfaces, hexsides, adjacency) are
   largely untranscribed. Base terrain sharding enables parallel section work, but
   feature files (`map-features.ts`) remain single-writer.
-- The `cna-decompose` gap detectors are rule-based and doc-format-specific.
+- The `cna-issuer` gap detectors are rule-based and doc-format-specific.
   They handle map terrain manifest tables and rules-coverage "Not implemented"
   rows, but more sophisticated decomposition may need additional detectors.
 - Check polling waits up to `max_wait_minutes` per PR; longer CI means the PR is
