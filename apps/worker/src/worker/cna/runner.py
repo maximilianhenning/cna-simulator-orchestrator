@@ -248,8 +248,13 @@ class SandboxAgentRunner:
                 )
             if not isinstance(result, agents.Completed):
                 raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
+            # Prefer returning collected changes over discarding them due to a
+            # stop_reason. on_destroy writes output_path when the sandbox shuts
+            # down, even on an early stop (e.g., iteration_limit) — that work is
+            # valuable and gated by pre-merge review + CI, so don't throw it away.
+            # Only raise on stop_reason when NO changes were collected.
+            if output_path.exists():
+                return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))
             if result.stop_reason is not None:
                 raise RuntimeError(f"worker session ended early: {result.stop_reason}")
-            if not output_path.exists():
-                raise RuntimeError("worker session ended without producing changes")
-            return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))
+            raise RuntimeError("worker session ended without producing changes")

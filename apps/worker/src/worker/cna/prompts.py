@@ -59,6 +59,13 @@ Binding project rules:
 - Do not push anywhere and do not merge anything. Leave your changes in the working
   tree of ./repo: modified and untracked files are collected by the orchestrator,
   which publishes them on a branch and opens the pull request for you.
+- **Time budget: your session is capped at 120 minutes total, including setup.**
+  Aim to have a committable, test-passing state well before the cap. Roughly:
+  first 15 min reading sources and planning, next 60 min doing the work, final
+  20 min running tests and writing the PR summary. If you approach the cap without
+  a passing suite, commit your best working state and document what remains —
+  an incomplete PR with notes beats a timeout that produces nothing, because a
+  timeout discards the whole session.
 
 Task:
 #{number} {title}
