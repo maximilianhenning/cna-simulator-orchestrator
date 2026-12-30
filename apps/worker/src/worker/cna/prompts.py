@@ -88,7 +88,7 @@ You are doing visual map terrain verification. Follow this proven workflow:
    - The seed hook pre-renders your map section page + TERRAIN KEY into `.cache/sources/`.
    - Map section pages: page 188 (A) through 192 (E). TERRAIN KEY is on page 188 (Map A).
    - If a needed page is not in `.cache/sources/`, render it from the S1 PDF:
-     `curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`
+     `mkdir -p /tmp/sources && curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`
      then `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
      and copy to `.cache/sources/`. (Page images are not committed to the repo.)
 
@@ -122,7 +122,7 @@ You are transcribing chart/table data from source PDFs into TypeScript data file
 
 1. **Source setup**: Pre-rendered chart pages (S1 PDF 96-111) are in `.cache/sources/`.
    For pages outside this range, render them: `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
-   (Download S1 first if not already present: `curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`)
+   (Download S1 first if not already present: `mkdir -p /tmp/sources && curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`)
 
 2. **Reading charts**:
    - Render at 150 DPI minimum — chart text is dense and lower resolutions lose detail.
@@ -149,7 +149,9 @@ You are implementing game rules from the CNA rulebook into the TypeScript engine
 
 1. **Rule reading strategy**:
    - Read the specific rule cases cited in the issue body from S1 PDF.
-   - Render the relevant pages at 150 DPI: `pdftoppm -png -r 150 -f <page> -l <page>`
+   - Download and render the relevant pages at 150 DPI:
+     `mkdir -p /tmp/sources && curl -sL -o /tmp/sources/s1.pdf https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf`
+     then `pdftoppm -png -r 150 -f <page> -l <page> /tmp/sources/s1.pdf /tmp/sources/page-<page>`
    - Read the official examples attached to each case — they are binding test vectors.
    - Check `docs/source-issues.md` for existing SI rulings that affect your task.
 

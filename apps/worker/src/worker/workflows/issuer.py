@@ -46,7 +46,7 @@ async def fetch_board_and_docs() -> dict:
         "docs/rules-coverage.md",
     ]:
         try:
-            docs[path] = await client.get_text_file(path)
+            docs[path] = await client.get_file_content(path)
         except Exception:
             docs[path] = ""
 

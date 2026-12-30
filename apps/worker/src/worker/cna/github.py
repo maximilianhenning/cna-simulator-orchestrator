@@ -51,12 +51,28 @@ class GitHubClient:
             raise GitHubError(response.status_code, response.text[:500])
         return response
 
+    async def _request_paginated(
+        self, path: str, params: dict | None = None, per_page: int = 100
+    ) -> list[dict]:
+        """GET all pages of a list endpoint. GitHub caps per_page at 100."""
+        results: list[dict] = []
+        page = 1
+        while True:
+            page_params = {**(params or {}), "per_page": per_page, "page": page}
+            response = await self._request("GET", path, params=page_params)
+            items = response.json()
+            if not items:
+                break
+            results.extend(items)
+            if len(items) < per_page:
+                break
+            page += 1
+        return results
+
     async def list_all_open_issues(self) -> list[dict]:
         """List all open issues (not PRs), including those without track labels."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/issues",
-            params={"state": "open", "per_page": 200},
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues", params={"state": "open"}
         )
         return [
             {
@@ -65,22 +81,22 @@ class GitHubClient:
                 "body": raw.get("body") or "",
                 "labels": [l["name"] for l in raw.get("labels", [])],
             }
-            for raw in response.json()
+            for raw in raws
             if "pull_request" not in raw
         ]
 
     async def list_open_tasks(self) -> list[Task]:
-        response = await self._request(
-            "GET", f"/repos/{self.repo}/issues", params={"state": "open", "per_page": 100}
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues", params={"state": "open"}
         )
-        tasks = (parse_issue(raw) for raw in response.json())
+        tasks = (parse_issue(raw) for raw in raws)
         return [task for task in tasks if task is not None]
 
     async def list_closed_issue_numbers(self) -> set[int]:
-        response = await self._request(
-            "GET", f"/repos/{self.repo}/issues", params={"state": "closed", "per_page": 100}
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues", params={"state": "closed"}
         )
-        return {raw["number"] for raw in response.json()}
+        return {raw["number"] for raw in raws}
 
     async def add_label(self, issue_number: int, label: str) -> None:
         await self._request(
@@ -128,10 +144,8 @@ class GitHubClient:
         ]
 
     async def list_open_prs(self) -> list[dict]:
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/pulls",
-            params={"state": "open", "per_page": 100},
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/pulls", params={"state": "open"}
         )
         return [
             {
@@ -140,18 +154,21 @@ class GitHubClient:
                 "head": raw["head"]["ref"],
                 "draft": raw.get("draft", False),
             }
-            for raw in response.json()
+            for raw in raws
         ]
 
-    async def get_text_file(self, path: str, ref: str = "main") -> str:
+    async def get_file_content(self, path: str, ref: str = "main") -> str:
+        """Get the text content of a file at a specific ref."""
         response = await self._request(
-            "GET", f"/repos/{self.repo}/contents/{path}", params={"ref": ref}
+            "GET",
+            f"/repos/{self.repo}/contents/{path}",
+            params={"ref": ref},
         )
         return base64.b64decode(response.json()["content"]).decode()
 
     async def fetch_ownership(self) -> tuple[dict[str, list[str]], str]:
-        raw = await self.get_text_file("docs/automation/ownership.json")
-        doc = await self.get_text_file("docs/AUTOMATION.md")
+        raw = await self.get_file_content("docs/automation/ownership.json")
+        doc = await self.get_file_content("docs/AUTOMATION.md")
         return json.loads(raw), doc
 
     async def head_sha(self, ref: str = "main") -> str:
@@ -283,15 +300,6 @@ class GitHubClient:
             params={"per_page": 100},
         )
         return response.json()
-
-    async def get_file_content(self, path: str, ref: str) -> str:
-        """Get the text content of a file at a specific ref."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/contents/{path}",
-            params={"ref": ref},
-        )
-        return base64.b64decode(response.json()["content"]).decode()
 
     async def get_issue_comments(self, number: int) -> list[dict]:
         """Get comments on an issue."""

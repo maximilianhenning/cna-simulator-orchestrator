@@ -190,6 +190,7 @@ async def release_task(task_number: int, reason: str) -> None:
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
+    labels_updated = False
     try:
         issue = await client.get_issue(task_number)
         current_labels = [l["name"] for l in issue.get("labels", [])]
@@ -199,11 +200,17 @@ async def release_task(task_number: int, reason: str) -> None:
         if "status/ready" not in new_labels:
             new_labels.append("status/ready")
         await client.replace_labels(task_number, new_labels)
+        labels_updated = True
     except Exception:
         pass
+    status_note = (
+        "Returned to status/ready for retry."
+        if labels_updated
+        else "WARNING: Failed to update labels — issue may still be status/in-flight. Manual label fix needed."
+    )
     await client.comment_issue(
         task_number,
-        f"Released by orchestrator: {reason}\n\nReturned to status/ready for retry.",
+        f"Released by orchestrator: {reason}\n\n{status_note}",
     )
 
 

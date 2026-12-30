@@ -64,14 +64,26 @@ class WorkerMemoryGuardrail(agents.Hook):
                     "with pdftoppm, then read the resulting small image."
                 )
             if suffix in _IMAGE_SUFFIXES:
-                result = await ctx.sandbox.execute(
-                    f"stat -c %s -- {shlex.quote(path)}"
-                )
-                if result.exit_code == 0:
-                    try:
-                        size = int(result.stdout.strip())
-                    except ValueError:
-                        return None
+                # Resolve relative paths against repo/ — workers are instructed
+                # to work inside ./repo, but sandbox.execute runs from the
+                # workspace root. Without this, stat fails on relative paths
+                # and the size check is silently bypassed.
+                if path.startswith("/"):
+                    stat_targets = [path]
+                else:
+                    stat_targets = [f"repo/{path}", path]
+                size = None
+                for target in stat_targets:
+                    result = await ctx.sandbox.execute(
+                        f"stat -c %s -- {shlex.quote(target)}"
+                    )
+                    if result.exit_code == 0:
+                        try:
+                            size = int(result.stdout.strip())
+                            break
+                        except ValueError:
+                            continue
+                if size is not None:
                     if (
                         size > MAX_IMAGE_BYTES
                         or self.image_count >= MAX_SESSION_IMAGES

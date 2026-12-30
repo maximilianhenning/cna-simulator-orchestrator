@@ -78,16 +78,46 @@ async def test_direct_pdf_and_binary_shell_reads_are_rejected() -> None:
 async def test_large_image_is_rejected_before_read() -> None:
     class Sandbox:
         async def execute(self, command: str):
-            assert command == "stat -c %s -- repo/page.png"
+            # Guardrail tries repo/<path> first for relative paths, then raw path.
+            # Worker passes "page.png" (relative to their cwd inside repo/).
+            assert command in ("stat -c %s -- repo/page.png", "stat -c %s -- page.png")
             return SimpleNamespace(exit_code=0, stdout=str(MAX_IMAGE_BYTES + 1))
 
     guardrail = WorkerMemoryGuardrail()
     decision = await guardrail.pre_tool_call(
         SimpleNamespace(sandbox=Sandbox()),
-        pre_call("file_system.read_file", {"path": "repo/page.png"}),
+        pre_call("file_system.read_file", {"path": "page.png"}),
     )
 
     assert decision is not None and decision.kind == "skip"
+
+
+@pytest.mark.asyncio
+async def test_image_size_check_resolves_relative_paths_against_repo() -> None:
+    """Relative paths must be resolved against repo/ — the worker's cwd.
+
+    Regression test: previously stat ran from the workspace root, so relative
+    paths resolved to the wrong directory and the size check was bypassed.
+    """
+    commands_seen: list[str] = []
+
+    class Sandbox:
+        async def execute(self, command: str):
+            commands_seen.append(command)
+            # Only repo/.cache/sources/page.png exists (the real location).
+            if command == "stat -c %s -- repo/.cache/sources/page.png":
+                return SimpleNamespace(exit_code=0, stdout=str(MAX_IMAGE_BYTES + 1))
+            return SimpleNamespace(exit_code=1, stdout="")
+
+    guardrail = WorkerMemoryGuardrail()
+    decision = await guardrail.pre_tool_call(
+        SimpleNamespace(sandbox=Sandbox()),
+        pre_call("file_system.read_file", {"path": ".cache/sources/page.png"}),
+    )
+
+    assert decision is not None and decision.kind == "skip"
+    # First try must be repo/-prefixed (the correct resolution).
+    assert commands_seen[0] == "stat -c %s -- repo/.cache/sources/page.png"
 
 
 @pytest.mark.asyncio
