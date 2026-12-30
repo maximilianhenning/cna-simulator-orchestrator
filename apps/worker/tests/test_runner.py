@@ -86,15 +86,23 @@ def test_data_pages_extracts_task_body_references() -> None:
         "Primary S1 PDF 168; duplicate S6.5 PDF 23. Also see S1 PDF 170-172.",
     )
     pages = hook._data_pages()
-    # Common range 96-111 plus extracted 168 and 170-172.
-    assert 168 in pages
-    assert 170 in pages
-    assert 171 in pages
-    assert 172 in pages
-    assert 96 in pages
-    assert 111 in pages
+    # Only the cited S1 pages are rendered (lean seed); common range NOT added.
+    assert pages == [168, 170, 171, 172]
     # S6.5 PDF 23 must NOT be extracted (only S1 PDF references).
     assert 23 not in pages
+
+
+def test_data_pages_falls_back_to_common_range_when_body_cites_none() -> None:
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "main",
+        "/tmp/changes.json",
+        "data",
+        "Transcribe the chart with source attribution.",
+    )
+    pages = hook._data_pages()
+    # No S1 PDF references in body -> fall back to common charts range 96-111.
+    assert pages == list(range(96, 112))
 
 
 class FakeSandbox:

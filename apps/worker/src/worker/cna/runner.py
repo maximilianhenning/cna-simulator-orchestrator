@@ -106,22 +106,24 @@ class _SeedHook(agents.SandboxHook):
     def _data_pages(self) -> list[int]:
         """Determine which S1 PDF pages to pre-render for a data task.
 
-        Combines the common charts range (96-111) with any specific pages
-        referenced in the task body (e.g., 'S1 PDF 168'). Tasks citing pages
-        outside the committed pre-rendered set would otherwise force the
-        worker to download the full 129 MiB PDF mid-session.
+        Page images are no longer committed, so every page rendered here costs
+        PDF download + render time in the seed. Render ONLY the pages the task
+        body cites (e.g., 'S1 PDF 168') to keep the seed fast. Fall back to the
+        common charts range (96-111) only when the body cites no specific pages.
+        The worker renders any additional pages it needs mid-session.
         """
         import re
 
-        pages = set(DATA_CHART_PAGES["common"])
-        # Extract 'S1 PDF N' / 'S1 PDF N-M' references from the task body.
+        cited: set[int] = set()
         for match in re.finditer(r"S1 PDF (\d+)(?:\s*[-–]\s*(\d+))?", self.task_body):
             start = int(match.group(1))
             end = int(match.group(2)) if match.group(2) else start
             # Cap range size to avoid huge renders from greedy matches.
             if 1 <= start <= 192 and 1 <= end <= 192 and (end - start) <= 20:
-                pages.update(range(start, end + 1))
-        return sorted(pages)
+                cited.update(range(start, end + 1))
+        if cited:
+            return sorted(cited)
+        return list(DATA_CHART_PAGES["common"])
 
     async def _pre_render_pages(
         self, ctx: agents.SandboxCallbackContext, pages: list[int]
