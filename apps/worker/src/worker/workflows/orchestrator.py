@@ -144,7 +144,13 @@ async def check_retry_limits(task_numbers: list[int]) -> list[int]:
 
 @workflows.activity()
 async def cleanup_stale_branches() -> list[str]:
-    """Delete cna/* and vibe/* branches whose PRs are merged or closed."""
+    """Delete cna/* and vibe/* branches whose PRs are merged or closed.
+
+    Safety: only deletes branches with NO unique commits (fully merged into
+    main). Branches with unmerged work are skipped, even if they have no
+    open PR — this prevents destroying checkpoint-resume state or work from
+    crashed worker sessions that haven't created a PR yet.
+    """
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
@@ -158,6 +164,9 @@ async def cleanup_stale_branches() -> list[str]:
             if branch in open_branch_names:
                 continue
             try:
+                if await client.branch_has_unique_commits(branch):
+                    notes.append(f"Skipped {branch}: has unmerged commits")
+                    continue
                 await client.delete_branch(branch)
                 notes.append(f"Deleted stale branch: {branch}")
             except Exception as e:
@@ -379,6 +388,47 @@ async def comment_on_issue(issue_number: int, comment: str) -> None:
     await client.comment_issue(issue_number, comment)
 
 
+def _has_matching_test(src: str, test_files: set[str]) -> bool:
+    """Check if a source file has a corresponding test file.
+
+    Uses precise filename matching — not substring matching — to avoid false
+    positives where short names (e.g., 'cp.ts') match unrelated test files
+    (e.g., 'cp-economy.test.ts').
+    """
+    src_base = src.replace("src/", "").replace(".ts", "")
+    src_name = src_base.split("/")[-1]
+
+    # Sharded files: map-terrain/section-*.ts → map-terrain/section-*.test.ts
+    if "/map-terrain/section-" in src:
+        section = src.split("/section-")[-1].replace(".ts", "")
+        expected = f"section-{section}"
+        return any(
+            t.replace("test/", "").replace(".test.ts", "").split("/")[-1] == expected
+            for t in test_files
+        )
+
+    for t in test_files:
+        test_base = t.replace("test/", "").replace(".test.ts", "").replace(".ts", "")
+        test_name = test_base.split("/")[-1]
+
+        # Exact filename match
+        if src_name == test_name:
+            return True
+
+        # Word-overlap for reversed-word names
+        # e.g., italian-characteristics.ts → unit-characteristics-italian.test.ts
+        # Require >=2 source words to prevent single-word false positives
+        # (e.g., 'cp.ts' must NOT match 'cp-economy.test.ts').
+        src_words = set(src_name.replace("-", " ").replace("_", " ").split())
+        test_words = set(test_name.replace("-", " ").replace("_", " ").split())
+        src_words.discard("test")
+        test_words.discard("test")
+        if len(src_words) >= 2 and src_words.issubset(test_words):
+            return True
+
+    return False
+
+
 @workflows.activity()
 async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     """Deterministic quality checks before merge. Catches what CI cannot."""
@@ -398,7 +448,7 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     if f"#{task.number}" not in body and f"Closes #{task.number}" not in body:
         issues.append(f"PR body does not reference issue #{task.number}")
 
-    # Check 2: data/chart files have source references; scan text files for secrets
+    # Check 2: scan text files for secrets; data/chart files need source refs
     SECRET_PATTERN = re.compile(
         r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
         r"|(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password)\s*[:=]\s*[\"'][^\"'\n]{8,}[\"']",
@@ -406,11 +456,18 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     )
     for raw in files:
         path = raw["filename"]
-        if path.startswith("src/") and path.endswith(".ts"):
+        # Scan all TypeScript and script files for secrets, not just src/
+        is_scannable = (
+            path.endswith(".ts")
+            or path.endswith(".mjs")
+            or path.endswith(".py")
+            or path.endswith(".json")
+        ) and not path.endswith(".d.ts")
+        if is_scannable:
             text = await client.get_file_content(path, pr["head"]["ref"])
             if SECRET_PATTERN.search(text):
                 issues.append(f"{path} contains a possible secret or private key")
-            if path.startswith("src/scenario/"):
+            if path.startswith("src/scenario/") and path.endswith(".ts"):
                 if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
                     issues.append(f"{path} lacks source attribution")
 
@@ -431,28 +488,7 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
         issues.append("source files changed but no test files were updated")
     # Per-leaf-module: each leaf source file needs its corresponding test file.
     for src in leaf_src_files:
-        base = src.replace("src/", "").replace(".ts", "")
-        name = base.split("/")[-1]
-        # Sharded files: map-terrain/section-*.ts → map-terrain/section-*.test.ts
-        if "/map-terrain/section-" in src:
-            section = src.split("/section-")[-1].replace(".ts", "")
-            name = f"section-{section}"
-        # Direct substring match first
-        has_test = any(name in t for t in test_files)
-        # Fallback: word-overlap match for reversed-word names
-        # e.g., italian-characteristics.ts → unit-characteristics-italian.test.ts
-        if not has_test:
-            src_words = set(name.replace("-", " ").replace("_", " ").split())
-            src_words.discard("test")
-            for t in test_files:
-                test_name = t.replace("test/", "").replace(".test.ts", "").replace(".ts", "")
-                test_words = set(test_name.replace("-", " ").replace("_", " ").replace("/", " ").split())
-                test_words.discard("test")
-                # Match if all significant source words appear in test name
-                if src_words and src_words.issubset(test_words):
-                    has_test = True
-                    break
-        if not has_test:
+        if not _has_matching_test(src, test_files):
             issues.append(f"{src} changed without matching test file")
 
     if issues:

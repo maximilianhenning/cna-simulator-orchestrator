@@ -132,14 +132,13 @@ class GitHubClient:
         from datetime import datetime, timedelta, timezone
 
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        response = await self._request(
-            "GET",
+        raws = await self._request_paginated(
             f"/repos/{self.repo}/issues",
-            params={"state": "closed", "since": since, "per_page": 100},
+            params={"state": "closed", "since": since},
         )
         return [
             {"number": raw["number"], "title": raw["title"]}
-            for raw in response.json()
+            for raw in raws
             if "pull_request" not in raw
         ]
 
@@ -231,13 +230,11 @@ class GitHubClient:
 
     async def find_open_pr_for_issue(self, issue_number: int) -> dict | None:
         """Find an open PR that references an issue via 'Closes #N' in its body."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/pulls",
-            params={"state": "open", "per_page": 100},
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/pulls", params={"state": "open"}
         )
         import re
-        for raw in response.json():
+        for raw in raws:
             body = raw.get("body") or ""
             if re.search(rf"[Cc]loses\s+#{issue_number}\b", body):
                 return raw
@@ -266,12 +263,10 @@ class GitHubClient:
 
     async def find_open_issue_by_title(self, title: str) -> dict | None:
         """Find an open issue (not PR) by exact title. Searches all issues, not just tasks."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/issues",
-            params={"state": "open", "per_page": 100},
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues", params={"state": "open"}
         )
-        for raw in response.json():
+        for raw in raws:
             if "pull_request" in raw:
                 continue
             if raw.get("title") == title:
@@ -294,23 +289,18 @@ class GitHubClient:
 
     async def get_pr_files(self, number: int) -> list[dict]:
         """Get the files changed in a PR."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/pulls/{number}/files",
-            params={"per_page": 100},
+        return await self._request_paginated(
+            f"/repos/{self.repo}/pulls/{number}/files"
         )
-        return response.json()
 
     async def get_issue_comments(self, number: int) -> list[dict]:
         """Get comments on an issue."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/issues/{number}/comments",
-            params={"per_page": 100},
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues/{number}/comments"
         )
         return [
             {"body": raw.get("body", ""), "user": raw.get("user", {}).get("login", "")}
-            for raw in response.json()
+            for raw in raws
         ]
 
     async def replace_labels(self, number: int, labels: list[str]) -> None:
@@ -323,12 +313,8 @@ class GitHubClient:
 
     async def list_branches(self, prefix: str = "") -> list[str]:
         """List branch names, optionally filtered by prefix."""
-        response = await self._request(
-            "GET",
-            f"/repos/{self.repo}/branches",
-            params={"per_page": 100},
-        )
-        names = [raw["name"] for raw in response.json()]
+        raws = await self._request_paginated(f"/repos/{self.repo}/branches")
+        names = [raw["name"] for raw in raws]
         if prefix:
             names = [n for n in names if n.startswith(prefix)]
         return names
@@ -342,15 +328,32 @@ class GitHubClient:
             f"/repos/{self.repo}/git/refs/heads/{quote(branch, safe='')}",
         )
 
+    async def branch_has_unique_commits(self, branch: str, base: str = "main") -> bool:
+        """Check if a branch has commits not on the base branch.
+
+        Uses the compare API. Returns True if the branch is ahead or diverged
+        (has unique commits), False if identical or behind (fully merged).
+        Raises on API error — callers should treat errors as 'has unique commits'
+        to avoid deleting unmerged work.
+        """
+        from urllib.parse import quote
+
+        response = await self._request(
+            "GET",
+            f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(branch, safe='')}",
+        )
+        status = response.json().get("status", "")
+        # "identical" and "behind" mean no unique commits on the branch.
+        # "ahead" and "diverged" mean the branch has unique commits.
+        return status in ("ahead", "diverged")
+
     async def get_pr_view(self, number: int) -> PrView:
         pr = (
             await self._request("GET", f"/repos/{self.repo}/pulls/{number}")
         ).json()
-        files = (
-            await self._request(
-                "GET", f"/repos/{self.repo}/pulls/{number}/files", params={"per_page": 100}
-            )
-        ).json()
+        files = await self._request_paginated(
+            f"/repos/{self.repo}/pulls/{number}/files"
+        )
         head_sha = pr["head"]["sha"]
         checks = (
             await self._request(
@@ -388,10 +391,9 @@ class GitHubClient:
         )
 
     async def list_issues_with_label(self, label: str, state: str = "all") -> list[dict]:
-        response = await self._request(
-            "GET",
+        raws = await self._request_paginated(
             f"/repos/{self.repo}/issues",
-            params={"state": state, "labels": label, "per_page": 100},
+            params={"state": state, "labels": label},
         )
         return [
             {
@@ -401,7 +403,7 @@ class GitHubClient:
                 "labels": [l["name"] for l in raw.get("labels", [])],
                 "is_pr": "pull_request" in raw,
             }
-            for raw in response.json()
+            for raw in raws
         ]
 
     async def merge_pr(self, number: int, expected_head_sha: str) -> MergeOutcome:
