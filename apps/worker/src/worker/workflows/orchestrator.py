@@ -19,7 +19,7 @@ from worker.cna.models import (
     WorkerChanges,
     WorkerResult,
 )
-from worker.cna.policy import evaluate_merge
+from worker.cna.policy import check_file_safety, evaluate_merge
 from worker.cna.prompts import branch_name, build_worker_prompt
 
 
@@ -384,17 +384,28 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     body = pr.get("body") or ""
     files = await client.get_pr_files(pr_number)
 
+    # Check 0: file safety — no binary artifacts, forbidden dirs, or page images
+    issues.extend(check_file_safety(files))
+
     # Check 1: PR body references the issue
     if f"#{task.number}" not in body and f"Closes #{task.number}" not in body:
         issues.append(f"PR body does not reference issue #{task.number}")
 
-    # Check 2: data/chart files have source references
+    # Check 2: data/chart files have source references; scan text files for secrets
+    SECRET_PATTERN = re.compile(
+        r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
+        r"|(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password)\s*[:=]\s*[\"'][^\"'\n]{8,}[\"']",
+        re.IGNORECASE,
+    )
     for raw in files:
         path = raw["filename"]
-        if path.startswith("src/scenario/") and path.endswith(".ts"):
+        if path.startswith("src/") and path.endswith(".ts"):
             text = await client.get_file_content(path, pr["head"]["ref"])
-            if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
-                issues.append(f"{path} lacks source attribution")
+            if SECRET_PATTERN.search(text):
+                issues.append(f"{path} contains a possible secret or private key")
+            if path.startswith("src/scenario/"):
+                if "sourceId" not in text and "SourceReference" not in text and "source" not in text.lower():
+                    issues.append(f"{path} lacks source attribution")
 
     # Check 3: source file changes include test changes.
     # Integration files (module.ts, state.ts, types.ts, index.ts, zoc.ts) are exempt
