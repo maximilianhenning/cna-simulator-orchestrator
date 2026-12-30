@@ -154,10 +154,6 @@ class GitHubClient:
         doc = await self.get_text_file("docs/AUTOMATION.md")
         return json.loads(raw), doc
 
-    async def fetch_tarball(self, ref: str = "main") -> bytes:
-        response = await self._request("GET", f"/repos/{self.repo}/tarball/{ref}")
-        return response.content
-
     async def head_sha(self, ref: str = "main") -> str:
         response = await self._request("GET", f"/repos/{self.repo}/git/ref/heads/{ref}")
         return response.json()["object"]["sha"]

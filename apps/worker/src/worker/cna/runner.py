@@ -58,10 +58,10 @@ class _SeedHook(agents.SandboxHook):
 
     async def on_create(self, ctx: agents.SandboxCallbackContext) -> None:
         # Clone directly from GitHub (public repo). Git's packfile transfer
-        # over a single connection is far faster than base64-encoding a
-        # tarball and uploading it in 512KB chunks (~92 round-trips for a
-        # 35MB repo). Falls back to the default branch if the ref is gone
-        # (e.g., a stale checkpoint-resume branch was deleted).
+        # over a single connection is far faster than the old approach of
+        # base64-encoding a tarball and uploading it in 512KB chunks
+        # (~92 round-trips for a 35MB repo). Falls back to the default branch
+        # if the ref is gone (e.g., a stale checkpoint-resume branch deleted).
         clone_cmd = (
             f"rm -rf /repo; "
             f"git clone --depth 1 --branch {shlex.quote(self.ref)} "
