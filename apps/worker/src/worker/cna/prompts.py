@@ -129,8 +129,10 @@ You are transcribing chart/table data from source PDFs into TypeScript data file
    - Update count assertions in the matching test file.
    - Run `npm test` — count-assertion tests will fail if you add records without updating them.
 
-4. **Quality bar**: Transcribe the complete chart, not a subset. If a chart is too large
-   for one session, transcribe what you can and note the remaining rows in the PR body.
+4. **Quality bar**: Transcribe the bounded scope from the issue — one chart or ~10 rows,
+   not the complete chart. If the issue names a row range, stay inside it. If more work
+   remains, note the remaining rows in the PR body for a follow-up issue. Partial, correct
+   transcription inside the scope cap beats an incomplete attempt at the whole chart.
 """
 
 MECHANICS_WORKFLOW = """
@@ -159,8 +161,12 @@ You are implementing game rules from the CNA rulebook into the TypeScript engine
      review checks that changed source files have corresponding test changes.
 
 4. **Time management**:
-   - You have up to 2 hours. Budget ~30 min for rule reading, ~60 min for
-     implementation, ~30 min for tests and validation.
+   - The worker window is 120 minutes TOTAL, including ~10 min sandbox setup.
+     Budget ~20 min for rule reading, ~50 min for implementation, ~25 min for
+     tests and validation. Hard stop at ~100 min elapsed.
+   - Implement the smallest complete increment: one sub-mechanic with its tests.
+     If the case has multiple parts (costs, endpoints, state changes, integration),
+     do one part and document the rest in the PR body.
    - If you cannot finish, commit what works and document the remaining work
      in the PR body. Partial progress with clear handoff notes is valuable.
 

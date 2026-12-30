@@ -229,27 +229,32 @@ def _detect_data_gaps(data: dict) -> list[dict]:
 
 
 def _batch_gaps(gaps: list[dict]) -> list[dict]:
-    """Group related gaps into batched issues to reduce per-task overhead.
+    """Group related gaps into small batches (max 2 areas per issue).
 
-    Data gaps in the same category are merged into a single issue.
-    Map and mechanics gaps are kept individual.
+    Large batches caused worker timeouts — keep tasks small enough to
+    complete within the 120-minute activity window. Map and mechanics
+    gaps are kept individual.
     """
-    batched: dict[str, dict] = {}
     result: list[dict] = []
+    batches: dict[str, list[dict]] = {}
 
     for gap in gaps:
         if gap["type"] == "data":
             category = gap.get("category", "general")
-            key = f"data-{category}"
-            if key in batched:
-                # Merge: append rule area to existing batch
-                batched[key]["rule_area"] += f", {gap['rule_area']}"
-            else:
-                batched[key] = gap.copy()
+            batches.setdefault(category, []).append(gap)
         else:
             result.append(gap)
 
-    result.extend(batched.values())
+    for category, group in batches.items():
+        for i in range(0, len(group), 2):
+            chunk = group[i:i + 2]
+            if len(chunk) == 1:
+                result.append(chunk[0])
+            else:
+                merged = chunk[0].copy()
+                merged["rule_area"] = ", ".join(g["rule_area"] for g in chunk)
+                result.append(merged)
+
     return result
 
 
@@ -314,6 +319,8 @@ Visually verify base terrain for Map {section}. Currently {gap['recorded']:,} re
 Transcribe {gap.get('category', 'general').replace('-', ' ')} from source PDFs.
 Areas: {gap['rule_area']}
 
+**Scope cap**: Transcribe at most ONE chart or one bounded row range (~10 rows) in this issue. If more work remains in the named areas, record it in the PR body as a follow-up — do not expand this task. Tasks that exceed the 120-minute worker window are the top cause of failed runs.
+
 ## Method
 1. Pre-rendered chart pages (S1 PDF 96-111) are in `.cache/sources/`. Render additional pages as needed.
 2. Read charts at 150 DPI minimum. Cross-reference duplicate printings (S1 vs S6.x).
@@ -323,26 +330,30 @@ Areas: {gap['rule_area']}
 
 ## Acceptance criteria
 - [ ] Read `docs/AUTOMATION.md` and `docs/rules-coverage.md`
-- [ ] Transcribe all charts in scope with source attribution (PDF page, chart ID)
+- [ ] Transcribe the bounded scope above with source attribution (PDF page, chart ID)
 - [ ] Update count assertions in test files
 - [ ] Run `npm test`, `npm run typecheck`, `npm run build` — all must pass
 - [ ] Update `docs/rules-coverage.md`
+- [ ] If scope remains, note the follow-up range in the PR body
 
 ---
-*Auto-filed by cna-decompose on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
+*Auto-filed by cna-issuer on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
 """
         else:
             body = f"""## Scope
 Implement {gap['rule_area']} per the rules coverage matrix.
 
+**Scope cap**: Implement the smallest complete increment — one sub-mechanic with its tests. If the case has multiple parts (costs, endpoints, state changes, engine integration), implement one part per PR and record the remaining parts in the PR body. Tasks that exceed the 120-minute worker window are the top cause of failed runs.
+
 ## Acceptance criteria
 - [ ] Read `docs/AUTOMATION.md` and `docs/NEXT-SESSION-PROMPT.md` section 4
-- [ ] Implement with source attribution and tests
+- [ ] Implement the bounded increment above with source attribution and tests
 - [ ] Update `docs/rules-coverage.md` and `docs/mechanics-progress.md`
 - [ ] Run `npm test`, `npm run typecheck`, `npm run build`
+- [ ] If scope remains, note the follow-up parts in the PR body
 
 ---
-*Auto-filed by cna-decompose on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
+*Auto-filed by cna-issuer on {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}*
 """
 
         if dry_run:
