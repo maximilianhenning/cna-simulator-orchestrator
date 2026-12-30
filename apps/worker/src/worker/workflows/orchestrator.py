@@ -93,13 +93,29 @@ async def reconcile_labels() -> list[str]:
 
 MAX_TASK_ATTEMPTS = 3
 
+# Comments that reset the attempt counter. Each reset grants a fresh set of
+# MAX_TASK_ATTEMPTS attempts. Without reset handling, the cumulative claim
+# count re-escalates an issue immediately after its needs-human label is
+# cleared — making every clear futile. Deliberately NOT included:
+# "returned to status/ready" (release_task) — that is part of the normal
+# retry cycle the limit exists to bound.
+RESET_MARKERS = (
+    "Task has been attempted",   # escalation — grants a fresh round after clear
+    "Janitor: Cleared",          # janitor reset
+    "Scope reduced",             # manual scope-reduction reset
+    "Clearing needs-human",      # manual clear
+    "Root causes resolved",      # manual clear
+)
+
 
 @workflows.activity()
 async def check_retry_limits(task_numbers: list[int]) -> list[int]:
     """Check which tasks have exceeded the max attempt count.
 
     Returns task numbers that should be escalated to needs-human instead of claimed.
-    Counts prior 'Claimed by cna-orchestrator' comments as attempt markers.
+    Counts 'Claimed by cna-orchestrator' comments since the most recent reset
+    marker (escalation, janitor clear, or manual reset). Each reset grants a
+    fresh set of MAX_TASK_ATTEMPTS attempts.
     """
     from worker.cna.github import GitHubClient
 
@@ -107,8 +123,13 @@ async def check_retry_limits(task_numbers: list[int]) -> list[int]:
     exhausted: list[int] = []
     for number in task_numbers:
         comments = await client.get_issue_comments(number)
+        last_reset = -1
+        for i, c in enumerate(comments):
+            if any(marker in c["body"] for marker in RESET_MARKERS):
+                last_reset = i
         claim_count = sum(
-            1 for c in comments if "Claimed by cna-orchestrator" in c["body"]
+            1 for c in comments[last_reset + 1:]
+            if "Claimed by cna-orchestrator" in c["body"]
         )
         if claim_count >= MAX_TASK_ATTEMPTS:
             exhausted.append(number)
