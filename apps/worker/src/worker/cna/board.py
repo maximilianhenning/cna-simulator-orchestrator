@@ -6,7 +6,7 @@ TRACK_PREFIX = "track/"
 PRIORITY_PREFIX = "priority/"
 DEPENDS_PREFIX = "depends/"
 REQUIRED_STATUS = "status/ready"
-EXCLUDED_LABELS = {"status/in-flight", "status/blocked", "needs-human"}
+EXCLUDED_LABELS = {"status/in-flight", "status/blocked", "status/review", "needs-human"}
 DEPENDS_BODY_PATTERN = re.compile(r"depends-on:\s*#(\d+)")
 
 

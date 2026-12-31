@@ -22,6 +22,7 @@ from worker.cna.models import (
 )
 from worker.cna.policy import check_file_safety, evaluate_merge
 from worker.cna.prompts import branch_name, build_worker_prompt
+from worker.cna.scope import scope_id_from_body
 
 
 @workflows.activity()
@@ -66,7 +67,7 @@ async def reconcile_labels() -> list[str]:
             pass
         import re
 
-        for match in re.findall(r"[Cc]loses\s+#(\d+)", pr_body):
+        for match in re.findall(r"\b(?:[Cc]loses|[Rr]efs)\s+#(\d+)", pr_body):
             pr_issue_numbers.add(int(match))
 
     for issue in in_flight:
@@ -224,16 +225,33 @@ async def release_task(task_number: int, reason: str) -> None:
     )
 
 
-@workflows.activity()
+@workflows.activity(retry_policy_max_attempts=1)
 async def complete_task(task_number: int) -> None:
-    """Clean up labels after a successful merge. Issue is closed by Closes #n."""
     from worker.cna.github import GitHubClient
 
     client = GitHubClient.from_env()
-    try:
-        await client.remove_label(task_number, "status/in-flight")
-    except Exception:
-        pass
+    issue = await client.get_issue(task_number)
+    body = issue.get("body") or ""
+    if scope_id_from_body(body) is None:
+        try:
+            await client.remove_label(task_number, "status/in-flight")
+        except Exception:
+            pass
+        return
+    await client.ensure_label("status/review")
+    for label in ("status/in-flight", "status/ready"):
+        try:
+            await client.remove_label(task_number, label)
+        except Exception:
+            pass
+    await client.add_label(task_number, "status/review")
+    await client.comment_issue(
+        task_number,
+        "Pull request merged. This scope-linked issue is intentionally still open "
+        "in status/review. cna-issuer will close it only after the structured "
+        "baseline contains completion evidence, explicit retirement, or proven "
+        "replacement; otherwise a human must release it for further work.",
+    )
 
 
 @workflows.activity()
@@ -287,7 +305,12 @@ async def publish_files(task: Task, branch: str, changes: WorkerChanges) -> None
         await client.delete_file(branch, path, f"task #{task.number}: delete {path}")
 
 
-@workflows.activity()
+def task_pr_body(task: Task, summary: str) -> str:
+    keyword = "Refs" if scope_id_from_body(task.body) is not None else "Closes"
+    return f"{keyword} #{task.number}\n\n{summary}"
+
+
+@workflows.activity(retry_policy_max_attempts=1)
 async def open_task_pr(task: Task, branch: str, changes: WorkerChanges) -> WorkerResult:
     from worker.cna.github import GitHubClient
 
@@ -304,7 +327,7 @@ async def open_task_pr(task: Task, branch: str, changes: WorkerChanges) -> Worke
     pr = await client.create_pr(
         branch,
         f"Task #{task.number}: {task.title}",
-        f"Closes #{task.number}\n\n{changes.summary}",
+        task_pr_body(task, changes.summary),
     )
     return WorkerResult(
         task_number=task.number,
@@ -319,6 +342,10 @@ SHARED_CONFLICT_FILES = {
     "docs/rules-coverage.md",
     "docs/source-issues.md",
     "docs/automation/progress-log.md",
+    "docs/scope-baseline.json",
+    "docs/scope-baseline.md",
+    "docs/scope-overrides.json",
+    "docs/scope-legacy-issues.json",
 }
 
 
@@ -446,8 +473,13 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     # Check 0: file safety — no binary artifacts, forbidden dirs, or page images
     issues.extend(check_file_safety(files))
 
-    # Check 1: PR body references the issue
-    if f"#{task.number}" not in body and f"Closes #{task.number}" not in body:
+    # Check 1: PR body references the issue without closing scope-managed work
+    if scope_id_from_body(task.body) is not None:
+        if not re.search(rf"\bRefs\s+#{task.number}\b", body, re.IGNORECASE):
+            issues.append(f"scope-linked PR body must contain Refs #{task.number}")
+        if re.search(rf"\bCloses\s+#{task.number}\b", body, re.IGNORECASE):
+            issues.append(f"scope-linked PR body must not contain Closes #{task.number}")
+    elif f"#{task.number}" not in body:
         issues.append(f"PR body does not reference issue #{task.number}")
 
     # Check 2: scan text files for secrets; data/chart files need source refs

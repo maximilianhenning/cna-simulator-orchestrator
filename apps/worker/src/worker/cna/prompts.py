@@ -12,7 +12,9 @@ Before editing anything, read docs/AUTOMATION.md and the sections of
 docs/progress.md and docs/rules-coverage.md relevant to your task's track and
 rule area (grep for your case/chart number rather than loading whole files).
 Skim docs/source-issues.md for rulings matching your task's keywords. Loading
-all four files in full wastes context and session time.
+all four files in full wastes context and session time. For issues containing a
+cna-scope-id marker, read that package in docs/scope-baseline.md and its structured
+entry in docs/scope-baseline.json before editing.
 
 Binding project rules:
 - Never invent rules, values, or data. Transcribe only from the registered sources,
@@ -49,6 +51,11 @@ Binding project rules:
   node_modules/ or coverage output.
 - Update docs/rules-coverage.md with case-level entries (source + PDF page, module,
   rule IDs, test links) for every rule area you touch.
+- For cna-scope-id tasks, update the structured source data and docs/scope-overrides.json
+  rather than inventing detail in prose. Regenerate docs/scope-baseline.json and
+  docs/scope-baseline.md with npm run scope:build, then run npm run scope:validate.
+  Completion, retirement, and replacement claims require objective evidence in the
+  structured baseline; never hand-edit the generated report.
 - Append a progress entry to your track's log file:
   - track/map* → `docs/automation/progress-log-map.md`
   - track/data → `docs/automation/progress-log-data.md`

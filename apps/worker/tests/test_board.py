@@ -48,6 +48,9 @@ def test_is_claimable_requires_ready_and_no_exclusions() -> None:
     assert not is_claimable(
         parse_issue({**base, "labels": ["track/data", "status/ready", "status/blocked"]})
     )
+    assert not is_claimable(
+        parse_issue({**base, "labels": ["track/data", "status/ready", "status/review"]})
+    )
 
 
 def test_demo_snapshot_is_synthetic_and_mixed() -> None:

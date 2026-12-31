@@ -80,6 +80,23 @@ class GitHubClient:
                 "title": raw.get("title", ""),
                 "body": raw.get("body") or "",
                 "labels": [l["name"] for l in raw.get("labels", [])],
+                "state": raw.get("state", "open"),
+            }
+            for raw in raws
+            if "pull_request" not in raw
+        ]
+
+    async def list_all_closed_issues(self) -> list[dict]:
+        raws = await self._request_paginated(
+            f"/repos/{self.repo}/issues", params={"state": "closed"}
+        )
+        return [
+            {
+                "number": raw["number"],
+                "title": raw.get("title", ""),
+                "body": raw.get("body") or "",
+                "labels": [label["name"] for label in raw.get("labels", [])],
+                "state": "closed",
             }
             for raw in raws
             if "pull_request" not in raw
@@ -128,6 +145,49 @@ class GitHubClient:
         )
         return response.json()["number"]
 
+    async def update_issue(
+        self,
+        number: int,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+        labels: list[str] | None = None,
+        state: str | None = None,
+    ) -> None:
+        payload = {
+            key: value
+            for key, value in {
+                "title": title,
+                "body": body,
+                "labels": labels,
+                "state": state,
+            }.items()
+            if value is not None
+        }
+        await self._request(
+            "PATCH", f"/repos/{self.repo}/issues/{number}", json=payload
+        )
+
+    async def close_issue(self, number: int, reason: str) -> None:
+        await self.update_issue(number, state="closed")
+        await self.comment_issue(number, reason)
+
+    async def ensure_label(self, label: str) -> None:
+        from urllib.parse import quote
+
+        path = f"/repos/{self.repo}/labels/{quote(label, safe='')}"
+        try:
+            await self._request("GET", path)
+            return
+        except GitHubError as error:
+            if error.status != 404:
+                raise
+        await self._request(
+            "POST",
+            f"/repos/{self.repo}/labels",
+            json={"name": label, "color": "ededed"},
+        )
+
     async def list_recent_closed_issues(self, since_days: int = 7) -> list[dict]:
         from datetime import datetime, timedelta, timezone
 
@@ -150,6 +210,7 @@ class GitHubClient:
             {
                 "number": raw["number"],
                 "title": raw["title"],
+                "body": raw.get("body") or "",
                 "head": raw["head"]["ref"],
                 "draft": raw.get("draft", False),
             }
@@ -228,14 +289,14 @@ class GitHubClient:
         return rows[0] if rows else None
 
     async def find_open_pr_for_issue(self, issue_number: int) -> dict | None:
-        """Find an open PR that references an issue via 'Closes #N' in its body."""
+        """Find an open PR that references an issue via Closes or Refs."""
         raws = await self._request_paginated(
             f"/repos/{self.repo}/pulls", params={"state": "open"}
         )
         import re
         for raw in raws:
             body = raw.get("body") or ""
-            if re.search(rf"[Cc]loses\s+#{issue_number}\b", body):
+            if re.search(rf"\b(?:[Cc]loses|[Rr]efs)\s+#{issue_number}\b", body):
                 return raw
         return None
 

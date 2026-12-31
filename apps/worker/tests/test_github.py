@@ -161,3 +161,83 @@ async def test_merge_pr_is_idempotent_when_already_merged() -> None:
     assert outcome.merged
     assert outcome.reason == "already merged"
     assert calls == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_find_open_pr_for_issue_recognizes_refs() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[{"number": 12, "body": "Refs #7\n\nsummary", "head": {"ref": "cna/7-task"}}],
+        )
+
+    pr = await make_client(handler).find_open_pr_for_issue(7)
+    assert pr["number"] == 12
+
+
+@pytest.mark.asyncio
+async def test_update_issue_sends_only_supplied_fields() -> None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        seen["payload"] = __import__("json").loads(request.content)
+        return httpx.Response(200, json={})
+
+    await make_client(handler).update_issue(7, body="new body", labels=["status/review"])
+    assert seen["method"] == "PATCH"
+    assert seen["path"].endswith("/issues/7")
+    assert seen["payload"] == {"body": "new body", "labels": ["status/review"]}
+
+
+@pytest.mark.asyncio
+async def test_close_issue_closes_then_comments() -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={})
+
+    await make_client(handler).close_issue(7, "proof complete")
+    assert calls[0][0] == "PATCH"
+    assert calls[0][1].endswith("/issues/7")
+    assert calls[1][0] == "POST"
+    assert calls[1][1].endswith("/issues/7/comments")
+
+
+@pytest.mark.asyncio
+async def test_ensure_label_creates_only_missing_labels() -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(404, json={"message": "Not Found"})
+        return httpx.Response(201, json={})
+
+    await make_client(handler).ensure_label("status/review")
+    assert [method for method, _ in calls] == ["GET", "POST"]
+    assert calls[1][1].endswith("/labels")
+
+
+@pytest.mark.asyncio
+async def test_list_closed_issues_preserves_scope_body_and_labels() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "number": 7,
+                    "title": "closed",
+                    "state": "closed",
+                    "body": "<!-- cna-scope-id: RULE-01-TEST -->",
+                    "labels": [{"name": "status/review"}],
+                }
+            ],
+        )
+
+    issues = await make_client(handler).list_all_closed_issues()
+    assert issues[0]["state"] == "closed"
+    assert issues[0]["labels"] == ["status/review"]
+    assert "cna-scope-id" in issues[0]["body"]
