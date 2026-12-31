@@ -167,8 +167,7 @@ class GitHubClient:
 
     async def fetch_ownership(self) -> tuple[dict[str, list[str]], str]:
         raw = await self.get_file_content("docs/automation/ownership.json")
-        doc = await self.get_file_content("docs/AUTOMATION.md")
-        return json.loads(raw), doc
+        return json.loads(raw), raw
 
     async def head_sha(self, ref: str = "main") -> str:
         response = await self._request("GET", f"/repos/{self.repo}/git/ref/heads/{ref}")

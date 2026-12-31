@@ -1,5 +1,8 @@
 from pydantic import BaseModel
 
+WORKER_SESSION_TIMEOUT_SECONDS = 110 * 60
+WORKER_ACTIVITY_TIMEOUT_SECONDS = 120 * 60
+
 
 class Task(BaseModel):
     number: int

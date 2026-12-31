@@ -9,7 +9,7 @@ from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralC
 
 from .github import GitHubClient
 from .memory import WorkerMemoryGuardrail
-from .models import Task, WorkerChanges
+from .models import Task, WorkerChanges, WORKER_SESSION_TIMEOUT_SECONDS
 
 # S1 PDF: 192-page complete rulebook with all maps, charts, and rules.
 S1_PDF_URL = "https://www.spigames.net/PDFv2/CampaignNorthAfrica.pdf"
@@ -177,7 +177,9 @@ class _SeedHook(agents.SandboxHook):
             content = await ctx.sandbox.read_file(f"repo/{path}")
             files[path] = content.decode()
         changes = WorkerChanges(files=files, deleted=deleted)
-        Path(self.output_path).write_text(changes.model_dump_json(), encoding="utf-8")
+        output_path = Path(self.output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(changes.model_dump_json(), encoding="utf-8")
 
 
 class SandboxAgentRunner:
@@ -219,7 +221,19 @@ class SandboxAgentRunner:
                     network=_get_network(),
                 ),
             )
-            result = await agent.run(f"Work on task #{task.number}: {task.title}\n\n{task.body}")
+            result = await agent.run(
+                f"Work on task #{task.number}: {task.title}\n\n{task.body}",
+                timeout=WORKER_SESSION_TIMEOUT_SECONDS,
+            )
+            if isinstance(result, agents.Running | agents.Blocked):
+                await agent.session(result.session_id).cancel()
+            # Prefer returning collected changes over discarding them due to a
+            # stop_reason. on_destroy writes output_path when the sandbox shuts
+            # down, even on an early stop (e.g., iteration_limit) — that work is
+            # valuable and gated by pre-merge review + CI, so don't throw it away.
+            # Only raise on stop_reason when NO changes were collected.
+            if output_path.exists():
+                return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))
             if isinstance(result, agents.Failed):
                 details = result.error.details
                 status_code = details.get("status_code") if isinstance(details, dict) else None
@@ -229,15 +243,12 @@ class SandboxAgentRunner:
                     f"(retryable={result.error.retryable}, status_code={status_code}, "
                     f"reason={reason})"
                 )
+            if isinstance(result, agents.Running):
+                raise RuntimeError("worker session timed out without producing changes")
+            if isinstance(result, agents.Blocked):
+                raise RuntimeError("worker session blocked without producing changes")
             if not isinstance(result, agents.Completed):
                 raise RuntimeError(f"worker session did not complete: {type(result).__name__}")
-            # Prefer returning collected changes over discarding them due to a
-            # stop_reason. on_destroy writes output_path when the sandbox shuts
-            # down, even on an early stop (e.g., iteration_limit) — that work is
-            # valuable and gated by pre-merge review + CI, so don't throw it away.
-            # Only raise on stop_reason when NO changes were collected.
-            if output_path.exists():
-                return WorkerChanges.model_validate_json(output_path.read_text(encoding="utf-8"))
             if result.stop_reason is not None:
                 raise RuntimeError(f"worker session ended early: {result.stop_reason}")
             raise RuntimeError("worker session ended without producing changes")
