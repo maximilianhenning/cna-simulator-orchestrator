@@ -212,6 +212,41 @@ async def test_replacement_close_supports_an_unmarked_legacy_issue(monkeypatch) 
 
 
 @pytest.mark.asyncio
+async def test_apply_adopts_unmarked_legacy_issue(monkeypatch) -> None:
+    pkg = package("LEGACY-7", legacyIssueNumbers=[7])
+    legacy = issue(7, "Original human scope", title="Original title")
+    data = baseline(pkg)
+    plan = plan_reconciliation(data, [legacy], [])
+    client = FakeGitHubClient(data, [legacy])
+    install_client(monkeypatch, client)
+    result = await apply_scope_plan(plan, False, 20)
+    assert result["mutations"] == [
+        {"kind": "update", "packageId": "LEGACY-7", "number": 7}
+    ]
+    assert "cna-scope-id: LEGACY-7" in client.issues[0]["body"]
+    assert "Original human scope" in client.issues[0]["body"]
+
+
+@pytest.mark.asyncio
+async def test_skipped_action_consumes_reviewed_window(monkeypatch) -> None:
+    legacy_pkg = package("LEGACY-7", legacyIssueNumbers=[7])
+    other_pkg = package("RULE-NEW")
+    legacy = issue(7, "Original human scope", title="Original title")
+    data = baseline(legacy_pkg, other_pkg)
+    plan = plan_reconciliation(data, [legacy], [])
+    assert [action["kind"] for action in plan["actions"]] == ["update", "create"]
+    protected = copy.deepcopy(legacy)
+    protected["labels"].append("needs-human")
+    client = FakeGitHubClient(data, [protected])
+    install_client(monkeypatch, client)
+    result = await apply_scope_plan(plan, False, 1)
+    assert result["mutations"] == []
+    assert client.created == []
+    assert len(result["deferred"]) == 1
+    assert result["deferred"][0]["packageId"] == "RULE-NEW"
+
+
+@pytest.mark.asyncio
 async def test_issuer_workflow_dry_run_returns_exact_plan(temporal_env, monkeypatch) -> None:
     data = baseline(package())
     client = FakeGitHubClient(data)

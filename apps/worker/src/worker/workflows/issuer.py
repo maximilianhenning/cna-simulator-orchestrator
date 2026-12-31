@@ -94,8 +94,8 @@ async def apply_scope_plan(
     deferred: list[dict] = []
     notes: list[str] = []
 
-    for action in plan["actions"]:
-        if len(mutations) >= max_mutations:
+    for index, action in enumerate(plan["actions"]):
+        if index >= max_mutations:
             deferred.append(action)
             continue
         if action_key(action) not in fresh_keys:
@@ -149,8 +149,6 @@ async def apply_scope_plan(
             if "expectedMarker" in action
             else action["packageId"]
         )
-        if action["kind"] == "update":
-            expected_marker = action["packageId"]
         if marker != expected_marker:
             notes.append(
                 f"skipped #{action['number']}: expected marker {expected_marker}, found {marker}"

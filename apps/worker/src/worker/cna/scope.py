@@ -416,6 +416,7 @@ def plan_reconciliation(
                 "kind": "update",
                 "packageId": package["id"],
                 "number": number,
+                "expectedMarker": scope_id_from_body(issue["body"]),
                 "title": title,
                 "previousTitle": issue["title"],
                 "body": body,
