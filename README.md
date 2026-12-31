@@ -115,12 +115,17 @@ Retry preserves the track, blocker, and dependency checks and requires one worke
 - The PAT is scoped to the simulator repo only, so workers cannot modify this
   orchestrator repository.
 - Merge policy is deterministic code (`worker/cna/policy.py`), not model judgment.
-- Worker sessions cap at 512 iterations, 120-minute timeout, compact at 50K tokens,
-  and disable subagents and background processes. `worker/cna/memory.py` rejects
-  direct PDF reads and binary-shell shortcuts, truncates large tool results, and
-  bounds image payloads (24 images / 16MB per session). If a session stops early
-  (e.g., iteration limit) but collected changes, those changes are still published
-  and gated by pre-merge review + CI rather than discarded.
+- Worker sessions cap at 512 iterations and compact at 50K tokens, with subagents
+  and background processes disabled. The agent wait is capped at 110 minutes inside
+  a 120-minute activity ceiling; timed-out or blocked sessions are cancelled so
+  their sandboxes close and collected changes can still be published through
+  pre-merge review + CI. `worker/cna/memory.py` rejects direct PDF reads and
+  binary-shell shortcuts, truncates large tool results, and bounds image payloads
+  (24 images / 16MB per session).
+- Label reconciliation and stale-branch cleanup are deterministic activities. The
+  auto-healing janitor was removed: `needs-human` is never cleared automatically;
+  retry limits and pre-merge review own escalation, and workers receive the exact
+  `docs/automation/ownership.json` map in their prompts.
 
 ## Deployment (live on Mistral Studio)
 

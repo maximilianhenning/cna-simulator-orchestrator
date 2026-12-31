@@ -4,6 +4,10 @@ from datetime import timedelta
 import pytest
 from mistralai.workflows.testing import create_test_worker
 
+from worker.cna.models import (
+    WORKER_ACTIVITY_TIMEOUT_SECONDS,
+    WORKER_SESSION_TIMEOUT_SECONDS,
+)
 from worker.workflows.orchestrator import (
     CnaOrchestratorWorkflow,
     create_task_branch,
@@ -32,8 +36,9 @@ ACTIVITIES = [
 
 def test_run_agent_activity_has_explicit_worker_timeout() -> None:
     assert run_agent.__wf_activity_params__["start_to_close_timeout_seconds"] == timedelta(
-        minutes=120
+        seconds=WORKER_ACTIVITY_TIMEOUT_SECONDS
     ).total_seconds()
+    assert WORKER_ACTIVITY_TIMEOUT_SECONDS - WORKER_SESSION_TIMEOUT_SECONDS >= 10 * 60
 
 
 @pytest.mark.asyncio

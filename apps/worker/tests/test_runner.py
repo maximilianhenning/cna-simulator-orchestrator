@@ -5,7 +5,7 @@ from mistralai import agents
 from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError
 
 from worker.cna.memory import WorkerMemoryGuardrail
-from worker.cna.models import Task
+from worker.cna.models import Task, WORKER_SESSION_TIMEOUT_SECONDS
 from worker.cna.runner import SandboxAgentRunner, _SeedHook
 
 
@@ -128,16 +128,32 @@ class FakeSandbox:
         }[path]
 
 
+@pytest.mark.asyncio
+async def test_seed_hook_creates_missing_output_directory(tmp_path) -> None:
+    output_path = tmp_path / "missing" / "changes.json"
+    hook = _SeedHook(
+        "https://github.com/maximilianhenning/cna-simulator.git",
+        "main",
+        str(output_path),
+    )
+
+    await hook.on_destroy(SimpleNamespace(sandbox=FakeSandbox()))
+
+    assert output_path.exists()
+
+
 class FakeAgent:
     instances = []
 
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs
         self.environment = kwargs["environment"]
+        self.timeout = None
         FakeAgent.instances.append(self)
 
-    async def run(self, prompt: str):
+    async def run(self, prompt: str, timeout: float | None = None):
         assert "Work on task #7: Example task" in prompt
+        self.timeout = timeout
         hook = self.environment.hooks[0]
         restored = _SeedHook.from_unified_state(hook.serialize_unified()["state"])
         await restored.on_destroy(SimpleNamespace(sandbox=FakeSandbox()))
@@ -180,6 +196,7 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
         "api_key_env_var": "MISTRAL_CLIENT_API_KEY",
     }
     kwargs = FakeAgent.instances[0].kwargs
+    assert FakeAgent.instances[0].timeout == WORKER_SESSION_TIMEOUT_SECONDS
     assert kwargs["max_iterations"] == 512
     assert kwargs["auto_compact_threshold"] == 50_000
     assert kwargs["builtins"].subagents is False
@@ -190,11 +207,52 @@ async def test_runner_collects_changes_from_rebuilt_hook(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
+async def test_runner_cancels_timed_out_session_and_collects_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    FakeAgent.instances.clear()
+    cancelled = []
+
+    class RunningAgent(FakeAgent):
+        async def run(self, prompt: str, timeout: float | None = None):
+            self.timeout = timeout
+            return agents.Running(
+                session_id="session",
+                turn_id="turn",
+                cursor="cursor",
+                text=None,
+            )
+
+        def session(self, session_id: str):
+            assert session_id == "session"
+
+            async def cancel() -> None:
+                cancelled.append(True)
+                hook = self.environment.hooks[0]
+                restored = _SeedHook.from_unified_state(hook.serialize_unified()["state"])
+                await restored.on_destroy(SimpleNamespace(sandbox=FakeSandbox()))
+
+            return SimpleNamespace(cancel=cancel)
+
+    monkeypatch.setattr(agents, "Agent", RunningAgent)
+    runner = SandboxAgentRunner(FakeGitHub(), model="test-model")
+
+    changes = await runner.run(
+        Task(number=7, title="Example task", track="data"),
+        "test prompt",
+    )
+
+    assert cancelled == [True]
+    assert changes.files["changed.txt"] == "changed content"
+    assert RunningAgent.instances[0].timeout == WORKER_SESSION_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
 async def test_runner_reports_failed_agent_error(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeAgent.instances.clear()
     monkeypatch.setattr(agents, "Agent", FakeAgent)
 
-    async def fail_run(self, prompt: str):
+    async def fail_run(self, prompt: str, timeout: float | None = None):
         return agents.Failed(
             session_id="session",
             turn_id="turn",
@@ -228,7 +286,7 @@ async def test_runner_rejects_early_completed_result(monkeypatch: pytest.MonkeyP
     FakeAgent.instances.clear()
     monkeypatch.setattr(agents, "Agent", FakeAgent)
 
-    async def finish_early(self, prompt: str):
+    async def finish_early(self, prompt: str, timeout: float | None = None):
         return agents.Completed(
             session_id="session",
             turn_id="turn",

@@ -18,6 +18,7 @@ from worker.cna.models import (
     Task,
     WorkerChanges,
     WorkerResult,
+    WORKER_ACTIVITY_TIMEOUT_SECONDS,
 )
 from worker.cna.policy import check_file_safety, evaluate_merge
 from worker.cna.prompts import branch_name, build_worker_prompt
@@ -252,7 +253,8 @@ async def escalate_task(task_number: int, reason: str) -> None:
 
 
 @workflows.activity(
-    start_to_close_timeout=timedelta(minutes=120), retry_policy_max_attempts=1
+    start_to_close_timeout=timedelta(seconds=WORKER_ACTIVITY_TIMEOUT_SECONDS),
+    retry_policy_max_attempts=1,
 )
 async def run_agent(task: Task, prompt: str, resume_ref: str | None = None) -> WorkerChanges:
     from worker.cna.github import GitHubClient
@@ -505,220 +507,6 @@ async def pre_merge_review(pr_number: int, task: Task) -> MergeOutcome:
     return MergeOutcome(pr_number=pr_number, merged=True, reason="pre-merge review passed")
 
 
-@workflows.activity()
-async def run_janitor_phase() -> list[str]:
-    """Auto-healing phase: investigate and fix common issues with minimal changes.
-
-    Runs after the main orchestrator logic. Fixes:
-    1. Smart needs-human investigation:
-       - Retry-limit escalations with transient failures → clear + retry
-       - Pre-merge escalations with no open PR → clear (resolved)
-       - Pre-merge escalations with open PR → detect integration file exemptions
-       - Generic stuck labels with no open PR → clear
-    2. Orphaned status/in-flight labels (no open PR references the issue)
-    3. Ownership gaps: auto-create fix PR adding missing files to ownership.json
-    4. Stale PRs — disabled (needs updated_at field)
-
-    Merge conflicts are handled by the main workflow (close PR, reset issue).
-    Worker timeouts are handled by checkpoint-resume on the next run.
-
-    All fixes are minimal: only touch what's broken, nothing else.
-    Returns a list of notes describing what was fixed.
-    """
-    from worker.cna.github import GitHubClient
-
-    client = GitHubClient.from_env()
-    notes: list[str] = []
-
-    # --- Fix 1: Label hygiene ---
-    all_issues = await client.list_all_open_issues()
-    open_prs = await client.list_open_prs()
-    
-    # Build set of issue numbers that have open PRs referencing them.
-    # list_open_prs doesn't include body, so use find_open_pr_for_issue per issue.
-    pr_issue_numbers = set()
-    for issue in all_issues:
-        num = issue["number"]
-        try:
-            pr = await client.find_open_pr_for_issue(num)
-            if pr:
-                pr_issue_numbers.add(num)
-        except Exception:
-            pass
-
-    for issue in all_issues:
-        num = issue["number"]
-        # list_all_open_issues returns labels as list[str], not list[dict]
-        labels = set(issue.get("labels", []))
-
-        # --- Smart needs-human investigation ---
-        if "needs-human" in labels:
-            comments = await client.get_issue_comments(num)
-            if not comments:
-                continue
-
-            # Concatenate all bot comments to understand escalation reason
-            bot_comments = [
-                c.get("body", "") for c in comments
-                if "cna-orchestrator" in c.get("user", "")
-                or "github-actions" in c.get("user", "")
-                or "maximilianhenning" in c.get("user", "")
-            ]
-            all_bot_text = " ".join(bot_comments).lower()
-
-            # Case 1: Retry limit reached — check if failures were transient
-            if "attempted 3 times" in all_bot_text or "max attempts" in all_bot_text:
-                # Check if janitor already cleared this issue before (fight-loop guard)
-                prior_clears = sum(
-                    1 for c in bot_comments
-                    if "janitor: cleared" in c.lower()
-                )
-                # Count escalations after the last janitor clear
-                last_clear_idx = -1
-                for i, c in enumerate(bot_comments):
-                    if "janitor: cleared" in c.lower():
-                        last_clear_idx = i
-                escalations_after_clear = sum(
-                    1 for c in bot_comments[last_clear_idx + 1:]
-                    if "attempted 3 times" in c.lower() or "needs-human" in c.lower()
-                ) if last_clear_idx >= 0 else 0
-
-                # If janitor already cleared and issue was re-escalated, stop clearing
-                if prior_clears >= 1 and escalations_after_clear >= 1:
-                    notes.append(
-                        f"Janitor: #{num} needs-human (retry limit) — "
-                        f"prior clear didn't help ({prior_clears} clears, "
-                        f"{escalations_after_clear} re-escalations), leaving for human"
-                    )
-                    continue
-
-                # Check if recent failures were transient (timeout, ActivityError)
-                recent_failures_transient = any(
-                    pattern in all_bot_text
-                    for pattern in ["timed out", "timeout", "activityerror", "activity task failed"]
-                )
-                # Check if there's been a successful attempt since (PR merged)
-                has_open_pr = num in pr_issue_numbers
-                if not has_open_pr and recent_failures_transient:
-                    # Failures were transient, no open PR — safe to retry (first clear only)
-                    await client.remove_label(num, "needs-human")
-                    await client.comment_issue(num,
-                        "Janitor: Cleared needs-human — prior failures were transient "
-                        "(timeout/ActivityError). Resetting for retry with reduced scope. "
-                        "If this issue is re-escalated, it will be left for human review."
-                    )
-                    notes.append(f"Janitor: cleared retry-limit needs-human on #{num} (transient failures, first clear)")
-                else:
-                    notes.append(f"Janitor: #{num} needs-human (retry limit) — leaving for human review")
-
-            # Case 2: Pre-merge review failure — check if PR still exists
-            elif "pre-merge review" in all_bot_text or "escalated by orchestrator" in all_bot_text:
-                # Fight-loop guard: don't clear if janitor already cleared before
-                prior_clears = sum(
-                    1 for c in bot_comments
-                    if "janitor: cleared" in c.lower()
-                )
-                has_open_pr = num in pr_issue_numbers
-                if not has_open_pr and prior_clears == 0:
-                    # PR was closed or merged — the issue is resolved (first clear only)
-                    await client.remove_label(num, "needs-human")
-                    await client.comment_issue(num,
-                        "Janitor: Cleared needs-human — no open PR remains. "
-                        "The pre-merge issue may have been resolved."
-                    )
-                    notes.append(f"Janitor: cleared pre-merge needs-human on #{num} (no open PR)")
-                elif not has_open_pr and prior_clears >= 1:
-                    notes.append(
-                        f"Janitor: #{num} needs-human (pre-merge) — "
-                        f"prior clear didn't help, leaving for human"
-                    )
-                else:
-                    # PR still open — check if it's a missing test file issue
-                    # that could be auto-fixed by adding to integration exemptions
-                    pr = await client.find_open_pr_for_issue(num)
-                    if pr:
-                        pr_num = pr.get("number", 0)
-                        try:
-                            files = await client.get_pr_files(pr_num)
-                            src_files = [f["filename"] for f in files if f["filename"].startswith("src/")]
-                            test_files = [f["filename"] for f in files if f["filename"].startswith("test/")]
-                            # Check if this is a 'missing test file' issue for an integration file
-                            integration_files = {"module.ts", "state.ts", "types.ts", "index.ts", "zoc.ts"}
-                            for src in src_files:
-                                basename = src.split("/")[-1]
-                                if basename in integration_files and not test_files:
-                                    notes.append(
-                                        f"Janitor: PR #{pr_num} on #{num} — {basename} is an integration file, "
-                                        f"consider adding to exemption list"
-                                    )
-                        except Exception:
-                            pass
-                    notes.append(f"Janitor: #{num} needs-human (pre-merge) — PR still open, leaving for review")
-
-            # Case 3: Generic stuck label — clear if no open PR and no prior janitor clear
-            elif num not in pr_issue_numbers:
-                prior_clears = sum(
-                    1 for c in bot_comments
-                    if "janitor: cleared" in c.lower()
-                )
-                if prior_clears >= 1:
-                    notes.append(f"Janitor: #{num} needs-human — prior clear didn't help, leaving for human")
-                    continue
-                last = comments[-1]
-                author = last.get("user", "")
-                if "cna-orchestrator" in author or "github-actions" in author or "maximilianhenning" in author:
-                    await client.remove_label(num, "needs-human")
-                    notes.append(f"Janitor: cleared stuck needs-human on #{num} (no open PR, first clear)")
-
-        # Reset orphaned in-flight
-        if "status/in-flight" in labels and num not in pr_issue_numbers:
-            new_labels = [l for l in labels if l != "status/in-flight"] + ["status/ready"]
-            await client.replace_labels(num, new_labels)
-            notes.append(f"Janitor: reset orphaned in-flight on #{num} to ready")
-
-    # --- Fix 2: Ownership gap detection (report only, no auto-fix) ---
-    # Auto-fix was disabled: it modified ownership.json (itself unowned),
-    # creating an infinite fight-loop of janitor PRs (#198-#200). It also
-    # added all files to the "map" group regardless of track. Ownership
-    # gaps are reported in notes for manual review instead.
-    ownership, _ = await client.fetch_ownership()
-    all_owned = set()
-    for files in ownership.values():
-        all_owned.update(files)
-
-    for pr in open_prs:
-        pr_num = pr["number"]
-        branch = pr.get("head", {}).get("ref", "")
-        # Skip janitor's own PRs — they modify ownership.json which is
-        # intentionally not in any track's ownership list.
-        if branch.startswith("janitor/"):
-            continue
-        try:
-            files = await client.get_pr_files(pr_num)
-            pr_files = {f["filename"] for f in files}
-            unowned = set()
-            for path in pr_files:
-                # ownership.json itself is exempt — it defines ownership
-                if path == "docs/automation/ownership.json":
-                    continue
-                if not any(
-                    path == prefix or path.startswith(prefix.rstrip("/") + "/")
-                    for prefix in all_owned
-                ):
-                    unowned.add(path)
-            if unowned:
-                notes.append(
-                    f"Janitor: PR #{pr_num} has unowned files (manual review needed): {sorted(unowned)}"
-                )
-        except Exception:
-            pass
-
-    # --- Fix 3: Stale PR detection ---
-    # TODO: list_open_prs doesn't include updated_at. Fetch full PR data
-    # via get_pr() for accurate stale detection. Disabled for now.
-
-    return notes
-
 RETRYABLE_REASONS = {
     "checks failing or absent",
     "merge conflict",
@@ -942,12 +730,4 @@ class CnaOrchestratorWorkflow:
         pairs = await asyncio.gather(*[process_safe(task) for task in claimed])
         output.results = [result for result, _ in pairs]
         output.merges = [outcome for _, outcome in pairs]
-
-        # Run janitor phase: auto-heal common issues with minimal changes.
-        try:
-            janitor_notes = await run_janitor_phase()
-            output.notes.extend(janitor_notes)
-        except Exception as error:
-            output.notes.append(f"Janitor phase failed: {type(error).__name__}: {str(error)[:200]}")
-
         return output

@@ -59,7 +59,7 @@ Binding project rules:
 - Do not push anywhere and do not merge anything. Leave your changes in the working
   tree of ./repo: modified and untracked files are collected by the orchestrator,
   which publishes them on a branch and opens the pull request for you.
-- **Time budget: your session is capped at 120 minutes total, including setup.**
+- **Time budget: your session is capped at 110 minutes total, including setup.**
   Aim to have a committable, test-passing state well before the cap. Roughly:
   first 15 min reading sources and planning, next 60 min doing the work, final
   20 min running tests and writing the PR summary. If you approach the cap without
@@ -168,11 +168,14 @@ You are implementing game rules from the CNA rulebook into the TypeScript engine
    - Boundary tests: exact threshold values.
    - Update existing test files when modifying existing modules — the pre-merge
      review checks that changed source files have corresponding test changes.
+   - For a new leaf module, use the exact same basename for its test file (for
+     example, `formation-assignment.ts` → `formation-assignment.test.ts`); do not
+     rely on a differently named suite to satisfy pre-merge review.
 
 4. **Time management**:
-   - The worker window is 120 minutes TOTAL, including ~10 min sandbox setup.
-     Budget ~20 min for rule reading, ~50 min for implementation, ~25 min for
-     tests and validation. Hard stop at ~100 min elapsed.
+   - The worker window is 110 minutes TOTAL, including ~10 min sandbox setup.
+     Budget ~20 min for rule reading, ~45 min for implementation, ~25 min for
+     tests and validation. Hard stop at ~95 min elapsed.
    - Implement the smallest complete increment: one sub-mechanic with its tests.
      If the case has multiple parts (costs, endpoints, state changes, integration),
      do one part and document the rest in the PR body.

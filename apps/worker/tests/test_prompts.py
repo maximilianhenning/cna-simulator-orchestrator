@@ -28,6 +28,14 @@ def test_prompt_contains_task_and_binding_rules() -> None:
     assert "count" in prompt.lower() and "test" in prompt.lower()
 
 
+def test_mechanics_prompt_requires_exact_test_names_and_bounded_sessions() -> None:
+    task = Task(number=18, title="Implement a mechanic", track="mechanics")
+    prompt = build_worker_prompt(task, "OWNERSHIP DOC")
+    assert "exact same basename" in prompt
+    assert "110 minutes" in prompt
+    assert "120 minutes" not in prompt
+
+
 def test_branch_name_is_slugified() -> None:
     assert branch_name(make_task()) == "cna/17-transcribe-the-barrage-crt"
 

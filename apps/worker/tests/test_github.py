@@ -29,6 +29,25 @@ async def test_list_open_tasks_parses_and_filters() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fetch_ownership_returns_the_exact_map_for_worker_prompts() -> None:
+    raw = '{"mechanics": ["src/engine/"], "shared": ["docs/rules-coverage.md"]}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/docs/automation/ownership.json")
+        return httpx.Response(
+            200,
+            json={"content": base64.b64encode(raw.encode()).decode()},
+        )
+
+    ownership, doc = await make_client(handler).fetch_ownership()
+    assert ownership == {
+        "mechanics": ["src/engine/"],
+        "shared": ["docs/rules-coverage.md"],
+    }
+    assert doc == raw
+
+
+@pytest.mark.asyncio
 async def test_get_pr_view_aggregates_check_runs() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
